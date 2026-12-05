@@ -1,4 +1,4 @@
-# Early Initialization Limitations When Using AsyncConfigurer in Spring
+# Early Initialization Pitfalls When Implementing AsyncConfigurer
 
 When asynchronous processing is enabled with `@EnableAsync`, Spring allows customizing the default executor and exception handling for `@Async void` methods via the **`AsyncConfigurer`** interface. This is a useful mechanism, yet it has a lifecycle limitation that is easy to overlook: **configuration classes implementing `AsyncConfigurer` are initialized early by Spring during the `ApplicationContext` bootstrap phase**.
 

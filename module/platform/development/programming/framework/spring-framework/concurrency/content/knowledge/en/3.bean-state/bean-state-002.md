@@ -1,4 +1,4 @@
-# Local Variables, Instance Fields, and Shared Data in Spring Beans
+# Local Variables, Instance Fields, and Shared State
 
 ## 1. Why Does Bean State Matter Under Multithreading?
 

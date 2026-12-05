@@ -1,4 +1,4 @@
-# Creating an Observation for a Business Operation
+# Instrumenting a business operation with Observation
 
 ## 1. Observing Something Meaningful to the Business
 

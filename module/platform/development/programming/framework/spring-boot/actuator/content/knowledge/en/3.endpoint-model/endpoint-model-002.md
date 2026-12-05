@@ -1,4 +1,4 @@
-# Distinguishing Enabled, Exposed, and Authorized Endpoints
+# Distinguishing enabled, exposed, and authorized endpoints
 
 ## 1. An Endpoint Can Be "Available" in Multiple Senses
 

@@ -1,4 +1,4 @@
-# scheduleAtFixedRate() and Fixed-Period Schedules in Spring TaskScheduler
+# Periodic Execution with scheduleAtFixedRate()
 
 A Spring system often needs to run recurring tasks: scanning overdue orders every 10 seconds, refreshing a cache every minute, polling a queue periodically, or recording health metrics for a service. With the `org.springframework.scheduling.TaskScheduler` API, the **`scheduleAtFixedRate()`** method lets you schedule a `Runnable` to repeat at a **fixed rate**.
 

@@ -1,4 +1,4 @@
-# Retrieving Results, Checking Completion, and Detecting Cancellation via Future
+# Retrieving Results, Checking Completion, and Cancellation via Future
 
 When submitting a task to an executor, the caller typically wants to know three things: **what is the result**, **is the work finished**, and **was a cancellation request accepted**. In Java, `java.util.concurrent.Future<V>` is the contract for accessing the status and outcome of a computation that may execute asynchronously. Spring Framework uses this exact contract through executors capable of `submit`, notably `AsyncTaskExecutor` and `ThreadPoolTaskExecutor`.
 

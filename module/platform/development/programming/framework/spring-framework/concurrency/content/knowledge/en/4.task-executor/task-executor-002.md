@@ -1,4 +1,4 @@
-# execute(Runnable) Does Not Implicitly Guarantee Running on Another Thread
+# execute(Runnable) Does Not Inherently Guarantee Another Thread
 
 > **Topic:** Spring Framework – Concurrency / TaskExecutor  
 > **Key Idea:** `TaskExecutor.execute(Runnable)` is a request to execute a task according to the executor's strategy. Looking at an `execute(...)` call alone, **you cannot conclude** that the task will run on another thread, you cannot conclude that it always returns immediately, and you cannot conclude that the task has finished when the method returns.

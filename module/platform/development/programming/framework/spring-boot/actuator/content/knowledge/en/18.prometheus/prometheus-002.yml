@@ -1,3 +1,3 @@
-menuLevel1: Prometheus
-menuLevel2: Phân biệt JSON từ endpoint metrics với định dạng thu thập của Prometheus
-status: ''
+menuLevel1: Prometheus Integration
+menuLevel2: Actuator metrics JSON vs. Prometheus text exposition format
+status: TRANSLATE

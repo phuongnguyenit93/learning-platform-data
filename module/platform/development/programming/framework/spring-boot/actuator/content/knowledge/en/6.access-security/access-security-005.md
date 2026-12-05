@@ -1,4 +1,4 @@
-# Configuring Endpoint Matchers and SecurityWebFilterChain in Reactive Applications
+# Configuring endpoint matchers and SecurityWebFilterChain in Reactive apps
 
 ## 1. Objectives and Mental Model to Understand
 

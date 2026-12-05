@@ -1,4 +1,4 @@
-# Singleton Beans Are Used by Multiple Threads and Do Not Become Thread-Safe Automatically
+# Singleton Beans Are Shared Across Threads and Not Thread-Safe by Default
 
 ## 1. The Problem to Understand
 

@@ -1,4 +1,4 @@
-# Running Actuator on the Application Port or a Separate Management Port
+# Running Actuator on the main port vs. a dedicated management port
 
 Web applications commonly have two groups of requests: business requests from users and management requests from operational tools. Spring Boot Actuator provides the second group, such as reading application health or info.
 

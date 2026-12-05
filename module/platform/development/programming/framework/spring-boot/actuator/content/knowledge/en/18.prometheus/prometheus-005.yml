@@ -1,3 +1,3 @@
-menuLevel1: Prometheus
-menuLevel2: Cấu hình mục tiêu scrape, đường dẫn, cổng và thông tin xác thực
-status: ''
+menuLevel1: Prometheus Integration
+menuLevel2: Configuring scrape targets, paths, ports, and scrape auth
+status: TRANSLATE

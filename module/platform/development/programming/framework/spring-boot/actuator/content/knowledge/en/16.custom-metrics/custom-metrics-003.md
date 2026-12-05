@@ -1,4 +1,4 @@
-# Registering a Timer to Measure Duration and Execution Count
+# Registering Timers for operation latency and counts
 
 ## 1. What Question Does a Timer Solve?
 

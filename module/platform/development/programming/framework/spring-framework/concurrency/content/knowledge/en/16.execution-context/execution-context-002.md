@@ -1,4 +1,4 @@
-# Risk of Previous Task Context Data Being Reused
+# Risk of Leaking Prior Task Context on Reused Pool Threads
 
 ## 1. The Problem: A Request Mistakenly Reads Context from a Previous Request
 

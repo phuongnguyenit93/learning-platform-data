@@ -1,4 +1,4 @@
-# Designing Return Types, JSON Payloads, and Resource Responses
+# Designing return types, JSON payloads, and Resource responses
 
 ## 1. Understand the Endpoint Response Before Choosing a Java Type
 

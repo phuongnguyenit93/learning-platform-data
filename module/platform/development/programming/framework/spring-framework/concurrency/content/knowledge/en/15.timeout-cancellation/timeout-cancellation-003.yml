@@ -1,3 +1,3 @@
-menuLevel1: Hết hạn và hủy
-menuLevel2: orTimeout() và completeOnTimeout() không mặc nhiên dừng thao tác đang chạy
+menuLevel1: Timeouts and Cancellation
+menuLevel2: orTimeout() and completeOnTimeout() Do Not Cancel Running Work
 status: TRANSLATE

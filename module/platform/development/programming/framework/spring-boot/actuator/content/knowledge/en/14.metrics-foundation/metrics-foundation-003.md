@@ -1,4 +1,4 @@
-# Identifying Metrics by Name, Tags, and Unit
+# Identifying meters by name, tags, and base units
 
 When reading a number on a chart, you first need to know what that number represents, which group it belongs to, and which unit it uses. The value `1000` could mean one thousand completed jobs, one thousand bytes, or one thousand milliseconds. A numeric value alone is not enough to interpret.
 

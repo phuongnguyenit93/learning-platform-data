@@ -1,4 +1,4 @@
-# Exploring Caches with the `caches` Endpoint and Cache Eviction Scope
+# Inspecting and evicting caches via the caches endpoint
 
 ## 1. Understanding What You Are Observing
 

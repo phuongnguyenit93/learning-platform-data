@@ -1,3 +1,3 @@
-menuLevel1: Gửi và nhận tác vụ
-menuLevel2: get() có giới hạn thời gian chờ
+menuLevel1: Submitting Tasks and Retrieving Results
+menuLevel2: Bounded Waiting with Timed get()
 status: TRANSLATE

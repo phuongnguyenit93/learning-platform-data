@@ -1,4 +1,4 @@
-# Mapping Operations to HTTP Methods and Response Status Codes
+# Mapping operations to HTTP methods and status codes
 
 ## 1. From Java Method to HTTP Contract
 

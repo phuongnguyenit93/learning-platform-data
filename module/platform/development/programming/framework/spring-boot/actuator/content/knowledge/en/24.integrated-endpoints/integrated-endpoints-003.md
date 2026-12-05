@@ -1,4 +1,4 @@
-# Reading Quartz Jobs, Triggers, and Masked Data
+# Inspecting Quartz jobs, triggers, and masked metadata via quartz
 
 ## 1. Understanding Jobs, Triggers, and Data Properly
 

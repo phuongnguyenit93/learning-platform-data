@@ -1,3 +1,3 @@
-menuLevel1: Truy vết phân tán
-menuLevel2: Truyền trace qua RestTemplateBuilder, RestClient.Builder và WebClient.Builder
+menuLevel1: Distributed Tracing
+menuLevel2: Propagating traces via RestTemplate, RestClient, and WebClient builders
 status: TRANSLATE

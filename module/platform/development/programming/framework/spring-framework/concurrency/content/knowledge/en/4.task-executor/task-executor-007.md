@@ -1,4 +1,4 @@
-# TaskRejectedException and the Contract When Spring TaskExecutor Cannot Accept a Task
+# TaskRejectedException and the Rejection Contract
 
 When a Spring application submits background work to a `TaskExecutor`, sometimes the executor cannot or will not accept additional tasks. This is a normal operational condition that should be designed for upfront, especially when the system is under heavy load or shutting down. In Spring, `TaskRejectedException` is the key signal for that condition. Understanding this signal properly prevents returning "job accepted" when in reality no component has taken responsibility for executing the work.
 

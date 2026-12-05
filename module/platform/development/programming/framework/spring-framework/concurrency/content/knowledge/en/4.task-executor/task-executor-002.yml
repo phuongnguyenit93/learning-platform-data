@@ -1,3 +1,3 @@
 menuLevel1: TaskExecutor
-menuLevel2: execute(Runnable) không mặc nhiên bảo đảm chạy trên luồng khác
+menuLevel2: execute(Runnable) Does Not Inherently Guarantee Another Thread
 status: TRANSLATE

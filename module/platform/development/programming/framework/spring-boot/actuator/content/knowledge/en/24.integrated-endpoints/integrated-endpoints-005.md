@@ -1,4 +1,4 @@
-# Inspecting Database Changes with the `liquibase` Endpoint
+# Inspecting database changelogs via liquibase
 
 ## 1. From Schema Changes to Deployed Evidence
 

@@ -1,4 +1,4 @@
-# Using @Observed with the Aspect Mechanism to Observe Methods
+# Using @Observed with ObservedAspect for declarative instrumentation
 
 ## 1. What Does Observing a Business Operation Mean?
 

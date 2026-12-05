@@ -1,4 +1,4 @@
-# Role of the info Endpoint and InfoContributors
+# Role of the info endpoint and InfoContributor beans
 
 ## 1. Understanding the Exact Question That info Answers
 

@@ -1,4 +1,4 @@
-# Controlling Storage Capacity, Sensitive Headers, and Personal Data in HTTP Exchanges
+# Controlling retention capacity, auth headers, and PII in exchanges
 
 ## 1. Choose what data to observe before choosing where to store it
 

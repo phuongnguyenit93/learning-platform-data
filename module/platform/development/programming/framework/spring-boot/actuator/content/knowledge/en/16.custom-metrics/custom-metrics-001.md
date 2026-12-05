@@ -1,4 +1,4 @@
-# Designing Business Metrics with Clear Names, Units, and Scoped Tags
+# Designing domain metrics with clear names, units, and bounded tags
 
 ## 1. Start from the Business Question
 

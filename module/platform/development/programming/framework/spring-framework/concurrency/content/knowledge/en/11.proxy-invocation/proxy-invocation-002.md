@@ -1,4 +1,4 @@
-# Why Does Calling a Method Within the Same Bean Not Trigger @Async in Proxy Mode?
+# Why Self-Invocation Within the Same Bean Bypasses @Async in Proxy Mode
 
 ## 1. Common Problem: @Async Is Present, Yet the Work Still Runs Synchronously
 

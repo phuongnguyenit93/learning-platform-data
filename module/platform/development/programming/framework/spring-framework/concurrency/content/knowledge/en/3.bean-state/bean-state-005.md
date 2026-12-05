@@ -1,4 +1,4 @@
-# Check-Then-Act and Multi-Step Operations That Must Be Protected
+# Protecting Check-Then-Act and Multi-Step Operations
 
 ## 1. The Problem: A Business Decision Often Has Multiple Steps
 

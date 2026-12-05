@@ -1,4 +1,4 @@
-# Choosing Between Returning Errors, Admission Control, or Durable Job Persistence
+# Choosing Fast Failure, Load Shedding, or Durable Queueing
 
 **Module:** Spring Framework - concurrency  
 **Group:** Overload and Rejection  

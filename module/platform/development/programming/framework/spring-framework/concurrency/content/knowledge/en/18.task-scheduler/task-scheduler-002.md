@@ -1,4 +1,4 @@
-# schedule() to Run Once at a Specified Time
+# One-Shot Scheduling at Specific Times with schedule()
 
 ## 1. Goal: Scheduling a One-Time Task with TaskScheduler
 

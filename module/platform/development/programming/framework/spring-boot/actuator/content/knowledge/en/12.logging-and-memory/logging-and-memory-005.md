@@ -1,4 +1,4 @@
-# Reading Log File Slices with HTTP Range and Controlling Sensitive Data
+# Fetching partial logs with HTTP Range and scrubbing sensitive output
 
 ## 1. Understanding Exactly What Is Being Read
 

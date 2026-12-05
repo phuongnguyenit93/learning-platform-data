@@ -1,4 +1,4 @@
-# Handling Exceptions and Degraded Status in Health Checks
+# Handling exceptions and degraded states inside health checks
 
 ## 1. What Does a Check Exception Indicate?
 

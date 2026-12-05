@@ -1,4 +1,4 @@
-# Distinguishing Queue Wait Time, Execution Time, and Caller Wait Time
+# Queue Wait Time vs. Execution Time vs. Caller Wait Time
 
 ## 1. The Problem: One Task, Three Types of Latency
 

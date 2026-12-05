@@ -1,4 +1,4 @@
-# Exposing Java, Operating System, and Process Information
+# Exposing Java, OS, and process runtime info
 
 ## 1. Knowing Which Environment the Application Is Running In
 

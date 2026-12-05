@@ -1,4 +1,4 @@
-# Adjusting Sampling Probability and Understanding Observable Data Limits
+# Tuning sampling probability and visibility trade-offs
 
 ## 1. What Problem Does Sampling Solve?
 

@@ -1,4 +1,4 @@
-# Relationship Between Measurement, Sampling, and Monitoring Collection Timing
+# Measurement, sampling, and monitoring collection intervals
 
 ## 1. Why did the application change while the chart has not?
 

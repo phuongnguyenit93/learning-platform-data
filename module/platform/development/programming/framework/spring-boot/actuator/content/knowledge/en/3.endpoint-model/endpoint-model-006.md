@@ -1,4 +1,4 @@
-# Reading Content Types and Response Structures of the Actuator API
+# Understanding Actuator API media types and response payloads
 
 ## 1. A Response Must Be Read Across Three Layers
 

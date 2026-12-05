@@ -1,4 +1,4 @@
-# Managing Ingestion Endpoints, Credentials, and Export Intervals
+# Configuring ingestion endpoints, API keys, and publish step intervals
 
 ## 1. From In-Application Measurements to Data in the Monitoring System
 

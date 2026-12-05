@@ -1,3 +1,3 @@
-menuLevel1: Observation
-menuLevel2: Quản lý vòng đời start, scope, error và stop
+menuLevel1: Micrometer Observation API
+menuLevel2: Managing the start, openScope, error, and stop lifecycle
 status: TRANSLATE

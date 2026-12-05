@@ -1,4 +1,4 @@
-# Finding Why an Endpoint Does Not Appear Even When Configured in include
+# Debugging endpoints missing despite being listed in include
 
 ## 1. Understanding What "Adding an Endpoint to include" Actually Means
 

@@ -1,4 +1,4 @@
-# Monitoring the JVM: Heap, Non-Heap, GC, Threads, and Loaded Classes
+# JVM metrics: heap, non-heap, GC pauses, threads, and classloading
 
 ## 1. Starting from the Question: What Is the JVM Using Resources For?
 

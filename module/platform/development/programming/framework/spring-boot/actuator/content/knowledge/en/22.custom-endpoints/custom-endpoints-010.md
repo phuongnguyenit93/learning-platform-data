@@ -1,4 +1,4 @@
-# Customizing Endpoints with @EndpointWebExtension or @EndpointJmxExtension
+# Extending endpoints via @EndpointWebExtension and @EndpointJmxExtension
 
 ## 1. Shared Endpoints and Channel-Specific Representations
 

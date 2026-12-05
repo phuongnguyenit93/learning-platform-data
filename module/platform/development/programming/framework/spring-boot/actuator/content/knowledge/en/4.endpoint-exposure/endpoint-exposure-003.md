@@ -1,4 +1,4 @@
-# Configuring Include and Exclude Lists for HTTP
+# Configuring HTTP exposure include and exclude lists
 
 ## 1. Why Select Which Endpoints Are Exposed?
 

@@ -1,4 +1,4 @@
-# Verifying Anonymous, Unauthorized, and Authorized Access Including the Management Port
+# Testing anonymous, unauthorized, and authorized calls on management ports
 
 ## 1. Goal: Proving the Policy With Concrete Requests
 

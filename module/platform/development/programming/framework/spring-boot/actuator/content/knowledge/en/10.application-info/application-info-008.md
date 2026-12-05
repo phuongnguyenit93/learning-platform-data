@@ -1,4 +1,4 @@
-# Tracing Running Versions Without Exposing Secrets or Personal Data
+# Tracing running versions without leaking secrets or PII
 
 ## 1. What Do You Need to Know When Asking "Which Build Is This Machine Running?"
 

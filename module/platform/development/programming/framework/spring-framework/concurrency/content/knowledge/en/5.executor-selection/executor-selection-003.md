@@ -1,4 +1,4 @@
-# Concurrency Limit of SimpleAsyncTaskExecutor
+# Concurrency Limits in SimpleAsyncTaskExecutor
 
 ## 1. Goal and Problem to Solve
 

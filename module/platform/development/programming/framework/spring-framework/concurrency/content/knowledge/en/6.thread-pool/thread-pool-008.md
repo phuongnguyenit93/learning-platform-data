@@ -1,4 +1,4 @@
-# Prestarting Core Threads with prestartAllCoreThreads
+# Pre-Starting Core Threads with prestartAllCoreThreads
 
 In Java, a `ThreadPoolExecutor` typically **does not create all core threads immediately upon construction**. Under the default policy, the pool adds workers on demand when initial tasks arrive. If you want core threads pre-created and waiting for work, you can call `prestartAllCoreThreads()`. In Spring Framework, `ThreadPoolTaskExecutor` provides the corresponding setting: `setPrestartAllCoreThreads(true)`.
 

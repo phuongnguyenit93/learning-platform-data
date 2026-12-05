@@ -1,4 +1,4 @@
-# Impact of private, final, and Call Interception Capability in Spring Concurrency
+# Effects of private and final Methods on Interception
 
 In the Spring Framework, when a method is annotated with **@Async**, asynchronous execution usually does not happen because of the annotation itself or because a Java keyword switches threads. In the default **proxy-based** mode, Spring creates a **proxy** in front of the bean. Only a call passing **through the proxy** has the chance to be recognized by the interceptor/advice, dispatched to a **TaskExecutor**, and returned to the caller under the async contract.
 

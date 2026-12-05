@@ -1,4 +1,4 @@
-# Identifying Conditions for Built-In Endpoints to Appear
+# Conditions required for built-in endpoints to activate
 
 ## 1. Built-In Endpoints Reflect a Capability Present in the Application
 

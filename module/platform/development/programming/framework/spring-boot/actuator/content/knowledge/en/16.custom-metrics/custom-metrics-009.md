@@ -1,4 +1,4 @@
-# Using @Timed and @Counted with the Appropriate Aspect Mechanism
+# Using @Timed and @Counted with AOP aspect configuration
 
 ## 1. Annotations Describe What to Measure; Aspects Perform the Measurement
 

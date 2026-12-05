@@ -1,4 +1,4 @@
-# Organizing a Diagnostic Workflow from Alert to Metrics, Traces, Logs, and Related Evidence
+# Triaging incidents from alerts through metrics, traces, logs, and dumps
 
 ## 1. What Must a Diagnostic Workflow Answer?
 

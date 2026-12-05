@@ -1,4 +1,4 @@
-# TaskExecutor Is Spring's Task Execution Contract
+# TaskExecutor as Spring's Task Execution Contract
 
 ## 1. What Problem Does TaskExecutor Solve?
 

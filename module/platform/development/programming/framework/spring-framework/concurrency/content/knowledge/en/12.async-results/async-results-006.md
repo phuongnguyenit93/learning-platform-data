@@ -1,4 +1,4 @@
-# Do Not Use Normal Synchronous Return Types Assuming You Will Still Receive Results
+# Avoiding Plain Synchronous Return Types with @Async
 
 ## 1. The Problem: Writing @Async Does Not Turn String into an Immediately Returned Result
 

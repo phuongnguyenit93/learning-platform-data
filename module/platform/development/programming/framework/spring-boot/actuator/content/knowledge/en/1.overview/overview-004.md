@@ -1,4 +1,4 @@
-# Understanding Endpoints, Health Indicators, Meters, Observations, and Traces
+# Core concepts: endpoints, health indicators, meters, observations, and traces
 
 ## 1. One Transaction, Many Different Questions
 

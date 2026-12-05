@@ -1,4 +1,4 @@
-# Simulate database failure, slow HTTP, and resource exhaustion for diagnostic practice
+# Simulating DB outages, slow HTTP, and pool exhaustion for diagnostics
 
 ## 1. Goal: move from symptoms to evidence
 

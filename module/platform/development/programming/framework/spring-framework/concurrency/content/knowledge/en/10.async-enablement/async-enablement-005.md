@@ -1,4 +1,4 @@
-# Limitations of Using @Async on Methods Inside a @Configuration Class
+# Limitations of @Async on Methods Inside @Configuration Classes
 
 ## 1. Objective and Key Distinction
 

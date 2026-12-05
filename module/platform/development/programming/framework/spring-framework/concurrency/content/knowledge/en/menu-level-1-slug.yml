@@ -1,58 +1,58 @@
 menu:
-- title: Tổng quan
+- title: Overview
   slug: overview
   index: 0
-- title: Nền tảng luồng
+- title: Thread Foundations
   slug: thread-fundamentals
   index: 1
-- title: Trạng thái bean
+- title: Bean State and Thread Safety
   slug: bean-state
   index: 2
 - title: TaskExecutor
   slug: task-executor
   index: 3
-- title: Chọn bộ thực thi
+- title: Choosing a TaskExecutor
   slug: executor-selection
   index: 4
-- title: Nhóm luồng
+- title: Thread Pool Mechanics
   slug: thread-pool
   index: 5
-- title: Cấu hình tài nguyên
+- title: Resource Sizing and Configuration
   slug: resource-configuration
   index: 6
-- title: Quá tải và từ chối
+- title: Overload and Rejection
   slug: overload-rejection
   index: 7
-- title: Gửi và nhận tác vụ
+- title: Submitting Tasks and Retrieving Results
   slug: task-submission
   index: 8
-- title: Bật @Async
+- title: Enabling @Async
   slug: async-enablement
   index: 9
-- title: Proxy và lời gọi
+- title: Proxies and Invocation
   slug: proxy-invocation
   index: 10
-- title: Kết quả bất đồng bộ
+- title: Asynchronous Return Values
   slug: async-results
   index: 11
-- title: Kết hợp CompletableFuture
+- title: Composing CompletableFuture Pipelines
   slug: completable-future-composition
   index: 12
-- title: Xử lý ngoại lệ
+- title: Exception Handling
   slug: exception-handling
   index: 13
-- title: Hết hạn và hủy
+- title: Timeouts and Cancellation
   slug: timeout-cancellation
   index: 14
-- title: Ngữ cảnh thực thi
+- title: Execution Context Propagation
   slug: execution-context
   index: 15
-- title: Giao dịch và sự kiện
+- title: Transactions and Events
   slug: transactions-events
   index: 16
 - title: TaskScheduler
   slug: task-scheduler
   index: 17
-- title: Chọn scheduler
+- title: Choosing a TaskScheduler
   slug: scheduler-selection
   index: 18

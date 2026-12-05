@@ -1,4 +1,4 @@
-# Capture Context on the Sender and Restore Prior State Using `try-finally`
+# Capturing Caller Context and Restoring State via try-finally
 
 **Module:** Spring Framework - concurrency  
 **Group:** Execution Context  

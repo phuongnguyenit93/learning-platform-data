@@ -1,0 +1,982 @@
+quiz:
+- groupID: 1
+  groupName: Kích Hoạt và Expose Actuator Endpoints
+  questions:
+  - index: 0
+    question: Muốn kích hoạt các endpoint quản trị Spring Boot Actuator, dependency nào thường được thêm?
+    readmeRelated:
+      anchorList:
+      - overview-001
+      - actuator-startup-001
+      - integrated-practice-001
+    answers:
+    - id: A
+      answer: Khai báo `micrometer-core` rồi mọi endpoint tự xuất hiện.
+      explanation: Sai. `micrometer-core` chỉ cung cấp thư viện thu thập metric cơ bản, không bao gồm auto-configuration
+        và các endpoint quản trị của Spring Boot Actuator.
+    - id: B
+      answer: Khai báo `spring-boot-devtools` để bật các endpoint.
+      explanation: Sai. `spring-boot-devtools` hỗ trợ phát triển như auto-restart và LiveReload, không cung cấp
+        các endpoint giám sát của Actuator.
+    - id: C
+      answer: Khai báo `spring-boot-starter-web` rồi có đủ Actuator.
+      explanation: Sai. `spring-boot-starter-web` chỉ cung cấp Spring MVC và embedded server để xây web app, không
+        tự kích hoạt Actuator.
+    - id: D
+      answer: Khai báo `spring-boot-starter-actuator` trong dependencies.
+      explanation: Đúng. Starter `spring-boot-starter-actuator` mang theo lõi Actuator, auto-configuration và Micrometer
+        để kích hoạt các endpoint quản trị như `/actuator/health`.
+    correctAnswerId: D
+  - index: 1
+    question: Nếu chưa đổi base path, Actuator web endpoint nằm dưới tiền tố nào?
+    readmeRelated:
+      anchorList:
+      - overview-001
+      - overview-006
+      - actuator-startup-004
+      - actuator-startup-005
+      - endpoint-model-001
+      - endpoint-exposure-008
+      - management-infrastructure-003
+      - troubleshooting-001
+      - integrated-practice-001
+    answers:
+    - id: A
+      answer: Dưới đường dẫn `/health` cho mọi endpoint quản trị.
+      explanation: Sai. `/health` chỉ là tên của một endpoint cụ thể nằm dưới base path `/actuator` (tức `/actuator/health`),
+        không phải tiền tố chung.
+    - id: B
+      answer: Dưới đường dẫn `/actuator` của ứng dụng Spring Boot.
+      explanation: Đúng. Theo mặc định `management.endpoints.web.base-path` có giá trị `/actuator`, nên mọi web
+        endpoint của Actuator nằm dưới tiền tố này.
+    - id: C
+      answer: Dưới đường dẫn `/metrics` cho mọi endpoint quản trị.
+      explanation: Sai. `/metrics` là đường dẫn của riêng endpoint metrics (`/actuator/metrics`), không phải tiền
+        tố gốc mặc định.
+    - id: D
+      answer: Dưới đường dẫn `/manage` khi chưa cấu hình thủ công.
+      explanation: Sai. `/manage` không phải base path mặc định của Spring Boot Actuator; muốn đổi sang `/manage`
+        phải cấu hình `management.endpoints.web.base-path`.
+    correctAnswerId: B
+  - index: 2
+    question: Cấu hình nào cho phép expose thêm health, info và metrics qua HTTP?
+    readmeRelated:
+      anchorList:
+      - overview-001
+      - overview-006
+      - actuator-startup-006
+      - endpoint-model-002
+      - endpoint-exposure-003
+      - production-operations-001
+      - troubleshooting-001
+      - troubleshooting-003
+      - integrated-practice-001
+    answers:
+    - id: A
+      answer: '`management.endpoints.web.exposure.include=health,info,metrics`.'
+      explanation: Đúng. Thuộc tính `management.endpoints.web.exposure.include` quy định danh sách ID endpoint của
+        Actuator được mở qua giao thức HTTP.
+    - id: B
+      answer: '`management.server.port=health,info,metrics` trong app.'
+      explanation: Sai. `management.server.port` nhận số cổng TCP (ví dụ `8081`) cho server quản trị chứ không nhận
+        danh sách tên endpoint.
+    - id: C
+      answer: '`management.endpoint.health.show-details=health,info,metrics` qua web.'
+      explanation: Sai. `management.endpoint.health.show-details` chỉ nhận các giá trị `never`, `when-authorized`
+        hoặc `always` để kiểm soát độ chi tiết của riêng `/actuator/health`.
+    - id: D
+      answer: '`management.metrics.tags.application=health,info,metrics`.'
+      explanation: Sai. `management.metrics.tags.*` dùng để gắn nhãn chung (common tags) cho metric Micrometer,
+        không phải cấu hình expose endpoint.
+    correctAnswerId: A
+  - index: 3
+    question: Endpoint đã enabled nhưng chưa được web-expose sẽ có đặc điểm nào?
+    readmeRelated:
+      anchorList:
+      - overview-001
+      - overview-006
+      - actuator-startup-005
+      - actuator-startup-006
+      - endpoint-model-002
+      - endpoint-exposure-001
+      - endpoint-exposure-003
+      - endpoint-exposure-005
+      - management-infrastructure-009
+      - production-operations-001
+      - troubleshooting-001
+      - troubleshooting-003
+      - integrated-practice-001
+    answers:
+    - id: A
+      answer: Tự đổi URL thành `/actuator/health` để dùng chung.
+      explanation: Sai. Spring Boot không gộp hay đổi URL của endpoint chưa expose vào `/actuator/health`.
+    - id: B
+      answer: Có thể hoạt động nhưng không truy cập được qua HTTP.
+      explanation: Đúng. Trong Actuator, enabled nghĩa là bean endpoint được tạo và có thể dùng qua kênh khác (như
+        JMX), nhưng muốn gọi qua HTTP thì endpoint đó phải nằm trong web exposure.
+    - id: C
+      answer: Vẫn được công khai qua web nhờ có bean endpoint.
+      explanation: Sai. Mặc định nhiều endpoint (như `metrics`, `env`, `loggers`) được enabled sẵn nhưng không expose
+        qua HTTP cho đến khi cấu hình `include`.
+    - id: D
+      answer: Tự đổi thành đường dẫn POST trong HTTP router.
+      explanation: Sai. Chưa được web-expose thì không có HTTP mapping nào được đăng ký, không liên quan đến phương
+        thức GET hay POST.
+    correctAnswerId: B
+- groupID: 2
+  groupName: Health Indicators, Liveness và Readiness Probes
+  questions:
+  - index: 0
+    question: Theo mapping mặc định, health trạng thái `DOWN` thường trả HTTP nào?
+    readmeRelated:
+      anchorList:
+      - actuator-startup-004
+      - platform-health-006
+      - platform-health-004
+      - platform-health-001
+      - troubleshooting-004
+      - integrated-practice-002
+      - integrated-practice-010
+    answers:
+    - id: A
+      answer: Trả `302 Found` để chuyển sang trang kiểm tra.
+      explanation: Sai. Health endpoint trả mã trạng thái trực tiếp cho load balancer hoặc Kubernetes probe chứ
+        không chuyển hướng HTTP `302`.
+    - id: B
+      answer: Trả `503 Service Unavailable` cho trạng thái DOWN.
+      explanation: Đúng. Theo mặc định của `StatusHttpMapper`, các trạng thái không khỏe như `DOWN` được ánh xạ
+        sang HTTP `503 Service Unavailable` để hệ thống điều phối ngừng đẩy traffic.
+    - id: C
+      answer: Trả `200 OK` vì endpoint vẫn xử lý được request.
+      explanation: Sai. `200 OK` chỉ dành cho trạng thái `UP` hoặc `UNKNOWN` theo mặc định; trả `200` khi `DOWN`
+        sẽ khiến load balancer tưởng ứng dụng vẫn khỏe.
+    - id: D
+      answer: Trả `404 Not Found` vì không có health contributor.
+      explanation: Sai. `404 Not Found` xảy ra khi endpoint không tồn tại hoặc chưa được web-expose, không phải
+        ánh xạ của trạng thái `DOWN`.
+    correctAnswerId: B
+  - index: 1
+    question: Muốn thêm kiểm tra health riêng cho một dependency, nên làm gì?
+    readmeRelated:
+      anchorList:
+      - overview-001
+      - overview-004
+      - platform-health-003
+      - custom-health-001
+      - custom-health-003
+      - integrated-practice-002
+      - integrated-practice-010
+    answers:
+    - id: A
+      answer: Tạo bean triển khai `HealthIndicator` và trả `Health`.
+      explanation: Đúng. Spring Boot tự động phát hiện mọi bean triển khai `HealthIndicator` (hoặc `ReactiveHealthIndicator`)
+        và tổng hợp đối tượng `Health` trả về vào endpoint `/actuator/health`.
+    - id: B
+      answer: Tạo bean `InfoContributor` để đổi mã HTTP health.
+      explanation: Sai. `InfoContributor` chỉ bổ sung dữ liệu cho endpoint `/actuator/info`, không tham gia kiểm
+        tra trạng thái sức khỏe.
+    - id: C
+      answer: Tạo bean `WebMvcConfigurer` để đổi status aggregator.
+      explanation: Sai. `WebMvcConfigurer` dùng để tùy biến cấu hình Spring MVC (CORS, interceptor, converter),
+        không dùng để khai báo kiểm tra health.
+    - id: D
+      answer: Tạo bean `MeterBinder` để đặt trạng thái health.
+      explanation: Sai. `MeterBinder` dùng để đăng ký các metric vào `MeterRegistry` của Micrometer, không báo cáo
+        trạng thái `Health`.
+    correctAnswerId: A
+  - index: 2
+    question: '`management.endpoint.health.show-details=when-authorized` có tác dụng nào?'
+    readmeRelated:
+      anchorList:
+      - access-security-007
+      - platform-health-007
+      - platform-health-002
+      - health-groups-and-probes-003
+      - production-operations-001
+      - production-operations-007
+      - troubleshooting-004
+      - integrated-practice-001
+      - integrated-practice-010
+    answers:
+    - id: A
+      answer: Chỉ hiển thị chi tiết health cho đối tượng được phép.
+      explanation: Đúng. Cấu hình `when-authorized` chỉ trả về trạng thái tổng hợp (`UP`/`DOWN`) cho người dùng
+        ẩn danh và chỉ hiện phần `components`/`details` khi người gọi đã xác thực và đủ quyền.
+    - id: B
+      answer: Chỉ xuất health dưới Prometheus, không hiển thị details qua HTTP.
+      explanation: Sai. `show-details` điều khiển phản hồi JSON của HTTP endpoint `/actuator/health`, không chuyển
+        dữ liệu sang Prometheus.
+    - id: C
+      answer: Tắt mọi health indicator không có quyền quản trị.
+      explanation: Sai. Các `HealthIndicator` vẫn chạy bình thường để tổng hợp trạng thái; tùy chọn này chỉ ẩn chi
+        tiết nội bộ khỏi response khi chưa được ủy quyền.
+    - id: D
+      answer: Trả chi tiết health công khai trên mọi đường dẫn web.
+      explanation: Sai. Cấu hình trả chi tiết công khai cho mọi người là `always`, còn `when-authorized` yêu cầu
+        xác thực/ủy quyền.
+    correctAnswerId: A
+  - index: 3
+    question: Liveness probe của Kubernetes nên phản ánh điều gì?
+    readmeRelated:
+      anchorList:
+      - overview-008
+      - health-groups-and-probes-004
+      - health-groups-and-probes-005
+      - operations-lifecycle-005
+      - production-operations-008
+      - production-operations-009
+      - integrated-practice-002
+      - integrated-practice-009
+    answers:
+    - id: A
+      answer: Ứng dụng xử lý được bao nhiêu request đồng thời.
+      explanation: Sai. Năng lực xử lý đồng thời là thông số hiệu năng/tải, không phải tiêu chí quyết định pod có
+        cần bị khởi động lại hay không.
+    - id: B
+      answer: Instance đã sẵn sàng nhận traffic mới từ Service.
+      explanation: Sai. Trạng thái sẵn sàng nhận traffic là vai trò của readiness probe, không phải liveness probe.
+    - id: C
+      answer: Tiến trình còn khỏe để tiếp tục chạy.
+      explanation: Đúng. Liveness (`LivenessState.CORRECT` / `BROKEN`) kiểm tra xem trạng thái nội tại của ứng dụng
+        có còn sống khỏe hay đã rơi vào trạng thái hỏng không thể tự phục hồi và cần restart.
+    - id: D
+      answer: Database phụ thuộc đang có đủ connection cho truy vấn.
+      explanation: Sai. Trạng thái kết nối database phụ thuộc thuộc phạm vi kiểm tra readiness hoặc dependency health,
+        không nên đưa vào liveness.
+    correctAnswerId: C
+  - index: 4
+    question: Readiness probe của Spring Boot thường phản ánh điều gì?
+    readmeRelated:
+      anchorList:
+      - overview-008
+      - health-groups-and-probes-004
+      - health-groups-and-probes-005
+      - operations-lifecycle-005
+      - operations-lifecycle-009
+      - production-operations-008
+      - production-operations-009
+      - integrated-practice-002
+      - integrated-practice-009
+    answers:
+    - id: A
+      answer: Số phiên JVM heap dump từng được tải qua Actuator.
+      explanation: Sai. Số lần tải heap dump không liên quan đến khả năng phục vụ lưu lượng của instance.
+    - id: B
+      answer: Tiến trình đã được khởi động lại bao nhiêu lần.
+      explanation: Sai. Số lần restart là thống kê vòng đời container ở orchestrator, không phải trạng thái sẵn
+        sàng nhận request hiện tại.
+    - id: C
+      answer: Luồng Java đang chờ lock dài nhất trong ứng dụng.
+      explanation: Sai. Thông tin lock của thread thuộc về chẩn đoán qua `threaddump`, không phải định nghĩa của
+        readiness probe.
+    - id: D
+      answer: Instance có sẵn sàng nhận lưu lượng mới hay không.
+      explanation: Đúng. Readiness (`ReadinessState.ACCEPTING_TRAFFIC` / `REFUSING_TRAFFIC`) cho Kubernetes/load
+        balancer biết instance đã khởi tạo xong hoặc có tạm ngừng nhận request mới hay chưa.
+    correctAnswerId: D
+  - index: 5
+    question: Muốn bật health probes ngoài môi trường Kubernetes, cấu hình nào phù hợp?
+    readmeRelated:
+      anchorList:
+      - overview-008
+      - health-groups-and-probes-006
+      - operations-lifecycle-005
+      - operations-lifecycle-009
+      - troubleshooting-006
+      - integrated-practice-002
+      - integrated-practice-009
+      - integrated-practice-010
+    answers:
+    - id: A
+      answer: Đặt `management.endpoint.health.probes.enabled=true`.
+      explanation: Đúng. Mặc định nhóm health `liveness` và `readiness` chỉ tự bật trên nền tảng Kubernetes; đặt
+        `management.endpoint.health.probes.enabled=true` giúp bật chúng ở local hoặc môi trường khác để kiểm thử.
+    - id: B
+      answer: Đặt `management.server.port=8081` để bật probes.
+      explanation: Sai. `management.server.port` chỉ đổi cổng lắng nghe của Actuator, không tự kích hoạt các health
+        group liveness/readiness.
+    - id: C
+      answer: Đặt `management.endpoint.health.show-details=always` cho probes.
+      explanation: Sai. `show-details` chỉ bật hiển thị chi tiết thành phần health, không kích hoạt hai nhóm probe
+        `/actuator/health/liveness` và `/actuator/health/readiness`.
+    - id: D
+      answer: Đặt `management.endpoints.web.base-path=/ready`.
+      explanation: Sai. Đổi `base-path` chỉ thay tiền tố URL của Actuator chứ không tạo readiness probe.
+    correctAnswerId: A
+  - index: 6
+    question: Theo mặc định, status health nào thường ánh xạ HTTP 503?
+    readmeRelated:
+      anchorList:
+      - platform-health-006
+      - platform-health-004
+      - platform-health-005
+      - health-groups-and-probes-003
+      - health-groups-and-probes-005
+      - troubleshooting-004
+      - troubleshooting-005
+      - integrated-practice-002
+      - integrated-practice-009
+    answers:
+    - id: A
+      answer: Hai trạng thái `UNKNOWN` và `UP` đã tổng hợp.
+      explanation: Sai. Mặc định cả `UP` và `UNKNOWN` đều trả về HTTP `200 OK`, không trả `503`.
+    - id: B
+      answer: Hai trạng thái `UP` và `UNKNOWN` của health.
+      explanation: Sai. `UP` và `UNKNOWN` không nằm trong danh sách ánh xạ lỗi `503` mặc định của Spring Boot Actuator.
+    - id: C
+      answer: Hai trạng thái `DOWN` và `OUT_OF_SERVICE`.
+      explanation: Đúng. Mặc định `SimpleStatusAggregator` và `SimpleHttpCodeStatusMapper` ánh xạ `DOWN` và `OUT_OF_SERVICE`
+        sang mã HTTP `503 Service Unavailable`.
+    - id: D
+      answer: Hai trạng thái `UP` và `OUT_OF_SERVICE`.
+      explanation: Sai. Trạng thái `UP` luôn ánh xạ sang HTTP `200 OK`, chỉ `DOWN` và `OUT_OF_SERVICE` mới ánh xạ
+        `503`.
+    correctAnswerId: C
+  - index: 7
+    question: Vì sao không nên dựa vào database bên ngoài để quyết định liveness?
+    readmeRelated:
+      anchorList:
+      - overview-008
+      - platform-health-010
+      - health-groups-and-probes-004
+      - health-groups-and-probes-009
+      - production-operations-008
+      - production-operations-009
+      - integrated-practice-002
+      - integrated-practice-008
+      - integrated-practice-010
+    answers:
+    - id: A
+      answer: Liveness không cho phép thêm contributor của dependency vào group.
+      explanation: Sai. Về kỹ thuật Spring Boot vẫn cho phép cấu hình `group.liveness.include`, nhưng làm vậy là
+        sai về mặt kiến trúc vận hành.
+    - id: B
+      answer: Liveness chỉ có thể đọc dữ liệu từ JVM heap memory.
+      explanation: Sai. `LivenessStateHealthIndicator` kiểm tra trạng thái `ApplicationAvailability` nội bộ, không
+        bị giới hạn chỉ đọc JVM heap.
+    - id: C
+      answer: Liveness phải bỏ qua mọi tín hiệu từ ApplicationContext.
+      explanation: Sai. Trái lại, `AvailabilityChangeEvent` trong `ApplicationContext` chính là cơ chế cập nhật
+        `LivenessState`.
+    - id: D
+      answer: Lỗi ngoài có thể khiến nhiều pod bị restart không cần thiết.
+      explanation: Đúng. Nếu DB tạm thời gián đoạn mà liveness báo hỏng, Kubernetes sẽ liên tục kill và restart
+        hàng loạt pod (restart storm), làm sự cố trầm trọng thêm dù bản thân tiến trình ứng dụng không hỏng.
+    correctAnswerId: D
+- groupID: 3
+  groupName: 'Metrics với Micrometer: Counter, Timer, Gauge và Tag'
+  questions:
+  - index: 0
+    question: GET `/actuator/metrics` thường hỗ trợ thao tác nào?
+    readmeRelated:
+      anchorList:
+      - overview-001
+      - overview-002
+      - overview-005
+      - endpoint-model-005
+      - endpoint-model-006
+      - metrics-foundation-009
+      - integrated-metrics-011
+      - integrated-metrics-012
+      - prometheus-002
+      - troubleshooting-007
+      - integrated-practice-008
+      - integrated-practice-010
+    answers:
+    - id: A
+      answer: Trả toàn bộ chuỗi dữ liệu theo format Prometheus.
+      explanation: Sai. Định dạng text/OpenMetrics cho Prometheus được phục vụ tại `/actuator/prometheus`, không
+        phải `/actuator/metrics`.
+    - id: B
+      answer: Liệt kê cấu trúc request mapping của controller.
+      explanation: Sai. Danh sách request mapping của controller nằm ở endpoint `/actuator/mappings`.
+    - id: C
+      answer: Liệt kê tên các metric mà ứng dụng đang đăng ký.
+      explanation: Đúng. Gọi GET `/actuator/metrics` trả về JSON chứa mảng `names` liệt kê toàn bộ tên meter đã
+        được đăng ký trong `MeterRegistry`.
+    - id: D
+      answer: Ghi cấu hình mức log cho từng logger đang hoạt động.
+      explanation: Sai. Xem và thay đổi mức log thuộc về endpoint `/actuator/loggers`, không phải `/actuator/metrics`.
+    correctAnswerId: C
+  - index: 1
+    question: GET `/actuator/metrics/{name}` thường trả về thông tin nào?
+    readmeRelated:
+      anchorList:
+      - overview-001
+      - overview-002
+      - endpoint-model-001
+      - endpoint-model-005
+      - endpoint-model-006
+      - metrics-foundation-005
+      - metrics-foundation-009
+      - metrics-foundation-010
+      - prometheus-002
+      - troubleshooting-007
+      - troubleshooting-008
+      - integrated-practice-008
+      - integrated-practice-010
+    answers:
+    - id: A
+      answer: Chuỗi access log của server kể từ lúc khởi động.
+      explanation: Sai. Actuator metrics chỉ cung cấp số liệu đo tổng hợp, không xuất access log.
+    - id: B
+      answer: Một heap snapshot của process ở thời điểm gọi.
+      explanation: Sai. Heap snapshot được tải qua `/actuator/heapdump`, không phải `/actuator/metrics/{name}`.
+    - id: C
+      answer: Các measurement của meter và những tag khả dụng.
+      explanation: Đúng. `/actuator/metrics/{name}` trả về tên, đơn vị cơ sở, danh sách `measurements` (như `COUNT`,
+        `TOTAL_TIME`, `MAX`) và `availableTags` để lọc chi tiết.
+    - id: D
+      answer: Danh sách endpoint đang expose theo từng HTTP port.
+      explanation: Sai. Danh sách các actuator endpoint khả dụng được liệt kê tại đường dẫn gốc `/actuator`.
+    correctAnswerId: C
+  - index: 2
+    question: Micrometer `Counter` phù hợp để đo giá trị nào?
+    readmeRelated:
+      anchorList:
+      - overview-003
+      - overview-004
+      - overview-005
+      - metrics-foundation-004
+      - metrics-foundation-006
+      - integrated-metrics-007
+      - integrated-metrics-008
+      - custom-metrics-002
+      - integrated-practice-004
+      - integrated-practice-005
+    answers:
+    - id: A
+      answer: Thời lượng của từng lượt xử lý request đến server.
+      explanation: Sai. Đo thời lượng thao tác và phân phối độ trễ là công dụng của `Timer`, không phải `Counter`.
+    - id: B
+      answer: Số sự kiện tích lũy như tổng lượt xử lý thành công.
+      explanation: Đúng. `Counter` là bộ đếm tăng đơn điệu (monotonically increasing), lý tưởng để đếm tổng số sự
+        kiện tích lũy như số request thành công, lỗi hay đơn hàng tạo mới.
+    - id: C
+      answer: Độ sâu queue tức thời đang chờ một worker nhận.
+      explanation: Sai. Độ sâu hàng đợi có thể tăng hoặc giảm theo thời gian, nên phải dùng `Gauge` chứ không dùng
+        `Counter`.
+    - id: D
+      answer: Phân bố kích thước byte của các payload gửi đi.
+      explanation: Sai. Phân bố kích thước payload (count, sum, max, percentile) phù hợp với `DistributionSummary`.
+    correctAnswerId: B
+  - index: 3
+    question: Micrometer `Timer` phù hợp nhất với dạng phép đo nào?
+    readmeRelated:
+      anchorList:
+      - overview-003
+      - overview-004
+      - overview-005
+      - metrics-foundation-004
+      - metrics-foundation-005
+      - integrated-metrics-004
+      - integrated-metrics-010
+      - custom-metrics-003
+      - custom-metrics-004
+      - integrated-practice-004
+      - integrated-practice-005
+    answers:
+    - id: A
+      answer: Thời gian thao tác cùng số mẫu được ghi nhận.
+      explanation: Đúng. `Timer` chuyên dùng để đo các khoảng thời gian ngắn và tự động theo dõi cả số lần gọi (`count`),
+        tổng thời gian (`totalTime`), giá trị lớn nhất (`max`) và phân vị/histogram.
+    - id: B
+      answer: Số luồng Netty đang mở khi ứng dụng khởi động.
+      explanation: Sai. Số luồng đang hoạt động là trạng thái tức thời lên xuống được, phù hợp với `Gauge` hơn là
+        `Timer`.
+    - id: C
+      answer: Mức đang dùng của connection pool tại thời điểm đọc.
+      explanation: Sai. Mức sử dụng tức thời của connection pool là đại lượng biến thiên hai chiều nên dùng `Gauge`.
+    - id: D
+      answer: Số message đã tiêu thụ tính lũy kế qua các lần.
+      explanation: Sai. Chỉ đếm số lượng sự kiện lũy kế mà không đo thời lượng thực thi thì dùng `Counter` là đủ.
+    correctAnswerId: A
+  - index: 4
+    question: Micrometer `Gauge` nên được dùng trong trường hợp nào?
+    readmeRelated:
+      anchorList:
+      - overview-003
+      - overview-004
+      - overview-005
+      - metrics-foundation-004
+      - metrics-foundation-006
+      - metrics-foundation-007
+      - integrated-metrics-001
+      - integrated-metrics-007
+      - custom-metrics-005
+      - custom-metrics-008
+      - troubleshooting-009
+    answers:
+    - id: A
+      answer: Đo phân vị thời gian cho một thao tác HTTP.
+      explanation: Sai. Đo thời gian và phân vị của thao tác HTTP là nhiệm vụ của `Timer`.
+    - id: B
+      answer: Đếm số request lũy kế từ lúc ứng dụng khởi động.
+      explanation: Sai. Giá trị chỉ tăng tích lũy theo sự kiện nên dùng `Counter`, không dùng `Gauge`.
+    - id: C
+      answer: Đọc mức hiện tại của một hàng đợi.
+      explanation: Đúng. `Gauge` phản ánh giá trị tức thời có thể tăng hoặc giảm tại thời điểm quan sát, rất phù
+        hợp để đo kích thước queue, số kết nối active hoặc bộ nhớ đang dùng.
+    - id: D
+      answer: Ghi tổng dung lượng mọi message đã từng gửi.
+      explanation: Sai. Ghi phân bố hoặc tổng tích lũy kích thước từng message phù hợp với `DistributionSummary`
+        hoặc `Counter`.
+    correctAnswerId: C
+  - index: 5
+    question: Vì sao dùng `userId` làm metric tag có thể gây vấn đề?
+    readmeRelated:
+      anchorList:
+      - overview-003
+      - overview-004
+      - overview-005
+      - metrics-foundation-008
+      - integrated-metrics-004
+      - integrated-metrics-012
+      - custom-metrics-001
+      - custom-metrics-011
+      - metrics-customization-004
+      - metrics-customization-001
+      - metrics-customization-002
+      - prometheus-011
+      - observation-005
+      - production-operations-006
+      - production-operations-007
+      - troubleshooting-009
+      - integrated-practice-004
+      - integrated-practice-005
+    answers:
+    - id: A
+      answer: Tự giảm thời gian scrape xuống một mức cố định.
+      explanation: Sai. Tag có độ phân tán cao không làm giảm chu kỳ scrape mà làm mỗi lần scrape phình to dữ liệu.
+    - id: B
+      answer: Tạo quá nhiều tổ hợp tag và time series để lưu.
+      explanation: Đúng. `userId` là dữ liệu có độ phân tán rất cao (high cardinality); gắn làm tag sẽ làm bùng
+        nổ số lượng time series, gây tốn RAM/CPU ở cả ứng dụng lẫn Prometheus.
+    - id: C
+      answer: Ngăn exporter Prometheus đọc các metric khác.
+      explanation: Sai. Exporter vẫn đọc các metric khác nhưng phản hồi trở nên nặng nề, dễ gây timeout hoặc tràn
+        bộ nhớ.
+    - id: D
+      answer: Tự thay metric kiểu Counter sang Timer cho user.
+      explanation: Sai. Thêm tag không làm thay đổi kiểu meter từ `Counter` sang `Timer`.
+    correctAnswerId: B
+  - index: 6
+    question: Micrometer `DistributionSummary` phù hợp nhất để đo điều gì?
+    readmeRelated:
+      anchorList:
+      - metrics-foundation-004
+      - custom-metrics-006
+    answers:
+    - id: A
+      answer: Thời gian hoàn tất từng request HTTP cùng số mẫu và phân vị.
+      explanation: Sai. Để đo khoảng thời gian (duration) và tự chuẩn hóa đơn vị thời gian, Micrometer dùng `Timer`.
+    - id: B
+      answer: Giá trị hiện tại của một queue được đọc từ broker.
+      explanation: Sai. Giá trị tức thời của queue đo bằng `Gauge`.
+    - id: C
+      answer: Số request tăng dần kể từ lúc ứng dụng bắt đầu.
+      explanation: Sai. Đếm số sự kiện tăng dần dùng `Counter`.
+    - id: D
+      answer: Phân bố kích thước payload hoặc giá trị không phải thời gian.
+      explanation: Đúng. `DistributionSummary` theo dõi phân phối của các giá trị sự kiện không phải thời gian (như
+        kích thước request/response theo byte, giá trị đơn hàng) kèm count, total, max và histogram.
+    correctAnswerId: D
+- groupID: 4
+  groupName: Xuất Metric Prometheus và Bảo Mật Endpoints
+  questions:
+  - index: 0
+    question: Muốn xuất metric Actuator theo định dạng Prometheus, dependency nào cần thiết?
+    readmeRelated:
+      anchorList:
+      - overview-005
+      - overview-008
+      - actuator-startup-008
+      - endpoint-model-007
+      - prometheus-001
+      - metrics-export-002
+      - production-operations-003
+      - production-operations-011
+      - troubleshooting-003
+      - troubleshooting-010
+      - integrated-practice-003
+      - integrated-practice-005
+    answers:
+    - id: A
+      answer: Thêm `spring-boot-devtools` để tạo metric Prometheus.
+      explanation: Sai. `spring-boot-devtools` không cung cấp `PrometheusMeterRegistry` hay định dạng xuất số liệu
+        Prometheus.
+    - id: B
+      answer: Thêm `micrometer-registry-prometheus` vào ứng dụng.
+      explanation: Đúng. Dependency `micrometer-registry-prometheus` cung cấp `PrometheusMeterRegistry`, giúp Spring
+        Boot Actuator tự cấu hình endpoint `/actuator/prometheus`.
+    - id: C
+      answer: Thêm `spring-boot-starter-webflux` để kích hoạt registry.
+      explanation: Sai. `spring-boot-starter-webflux` chỉ cung cấp ngăn xếp web reactive, không bao gồm Prometheus
+        meter registry.
+    - id: D
+      answer: Thêm `spring-boot-starter-data-jpa` để ghi time series.
+      explanation: Sai. `spring-boot-starter-data-jpa` phục vụ truy cập cơ sở dữ liệu quan hệ, không xuất metric
+        cho Prometheus.
+    correctAnswerId: B
+  - index: 1
+    question: Muốn Prometheus scrape metric qua HTTP, endpoint nào cần được expose?
+    readmeRelated:
+      anchorList:
+      - overview-005
+      - overview-008
+      - endpoint-model-002
+      - endpoint-model-007
+      - endpoint-exposure-003
+      - endpoint-exposure-005
+      - prometheus-001
+      - prometheus-002
+      - production-operations-001
+      - production-operations-009
+      - troubleshooting-003
+      - troubleshooting-010
+      - integrated-practice-003
+      - integrated-practice-005
+    answers:
+    - id: A
+      answer: Expose `/actuator/metrics` mà không cần Prometheus registry.
+      explanation: Sai. `/actuator/metrics` trả định dạng JSON của Spring Boot Actuator chứ không phải định dạng
+        text-based mà Prometheus server yêu cầu khi scrape.
+    - id: B
+      answer: Expose `/actuator/loggers` để đọc số liệu đo.
+      explanation: Sai. `/actuator/loggers` dùng để xem và chỉnh log level, không xuất số liệu metric.
+    - id: C
+      answer: Expose `/actuator/prometheus` với chính sách truy cập.
+      explanation: Đúng. Cần bật và expose `prometheus` trong `management.endpoints.web.exposure.include` (kết hợp
+        kiểm soát truy cập mạng/xác thực phù hợp) để Prometheus GET `/actuator/prometheus`.
+    - id: D
+      answer: Expose `/actuator/info` rồi dùng định dạng JSON.
+      explanation: Sai. `/actuator/info` chỉ trả thông tin tĩnh/phiên bản ứng dụng dạng JSON, không chứa chuỗi time
+        series cho Prometheus.
+    correctAnswerId: C
+  - index: 2
+    question: Trong mô hình scrape phổ biến, Prometheus thu thập metric thế nào?
+    readmeRelated:
+      anchorList:
+      - overview-005
+      - overview-008
+      - prometheus-001
+      - prometheus-005
+      - prometheus-006
+      - metrics-export-001
+      - production-operations-008
+      - production-operations-009
+      - integrated-practice-005
+    answers:
+    - id: A
+      answer: Đồng bộ mỗi file log dưới dạng một mẫu metric.
+      explanation: Sai. Prometheus thu thập các mẫu số liệu tổng hợp từ HTTP endpoint chứ không đọc từng file log
+        ứng dụng.
+    - id: B
+      answer: Nhận được push từ Actuator ở mỗi lần Counter tăng.
+      explanation: Sai. Actuator không push metric mỗi khi Counter tăng; các số liệu được cộng dồn trong bộ nhớ
+        ứng dụng để chờ scrape.
+    - id: C
+      answer: Đọc dữ liệu trực tiếp từ Spring application context.
+      explanation: Sai. Prometheus là hệ thống giám sát độc lập bên ngoài, giao tiếp qua HTTP chứ không truy cập
+        trực tiếp vào `ApplicationContext` của JVM.
+    - id: D
+      answer: Chủ động GET endpoint metric theo chu kỳ.
+      explanation: 'Đúng. Prometheus hoạt động theo mô hình pull: định kỳ gửi HTTP GET tới endpoint `/actuator/prometheus`
+        của các target để kéo toàn bộ mẫu metric hiện tại.'
+    correctAnswerId: D
+  - index: 3
+    question: Đối với `/actuator/env` và `/actuator/heapdump`, chính sách nào phù hợp?
+    readmeRelated:
+      anchorList:
+      - management-infrastructure-001
+      - management-infrastructure-006
+      - access-security-011
+      - access-security-010
+      - configuration-diagnostics-009
+      - logging-and-memory-007
+      - logging-and-memory-009
+      - production-operations-001
+      - production-operations-007
+      - integrated-practice-001
+      - integrated-practice-010
+    answers:
+    - id: A
+      answer: Đổi tên endpoint rồi không cần giới hạn truy cập.
+      explanation: Sai. Bảo mật bằng cách giấu tên (security through obscurity) không ngăn được việc dò tìm đường
+        dẫn hay truy cập trái phép.
+    - id: B
+      answer: Đưa endpoint lên port khác và bỏ xác thực quản trị.
+      explanation: Sai. Chạy trên port riêng mà không giới hạn mạng nội bộ và không xác thực vẫn có thể bị khai
+        thác nếu có quyền truy cập mạng tới port đó.
+    - id: C
+      answer: Chỉ expose khi cần và áp kiểm soát quyền chặt chẽ.
+      explanation: Đúng. `/actuator/env` và `/actuator/heapdump` có thể chứa cấu hình, biến môi trường hoặc dữ liệu
+        nhạy cảm trong bộ nhớ; cần hạn chế expose ở production và bắt buộc xác thực, phân quyền chặt chẽ.
+    - id: D
+      answer: Mở công khai do Actuator tự che mọi dữ liệu nhạy cảm.
+      explanation: Sai. Actuator có cơ chế sanitize một số khóa ở `/env` (nhưng mặc định ẩn hết nếu chưa cấu hình),
+        còn `/heapdump` chứa nguyên ảnh bộ nhớ thô nên tuyệt đối không được mở công khai.
+    correctAnswerId: C
+  - index: 4
+    question: Nếu ứng dụng tự định nghĩa `SecurityFilterChain`, cần chú ý gì?
+    readmeRelated:
+      anchorList:
+      - overview-001
+      - overview-006
+      - endpoint-model-002
+      - access-security-002
+      - access-security-001
+      - access-security-003
+      - access-security-004
+      - production-operations-001
+      - production-operations-007
+      - production-operations-010
+      - troubleshooting-002
+      - integrated-practice-003
+      - integrated-practice-007
+      - integrated-practice-010
+    answers:
+    - id: A
+      answer: Tự đặt rule bảo vệ các endpoint Actuator được expose.
+      explanation: Đúng. Khi ứng dụng khai báo bean `SecurityFilterChain` riêng, cấu hình bảo mật mặc định của Spring
+        Boot không còn áp dụng nguyên trạng; lập trình viên phải chủ động quy định rule (như `EndpointRequest.to(...)`)
+        cho các endpoint Actuator.
+    - id: B
+      answer: Mọi actuator endpoint được chặn kể cả đã permitAll.
+      explanation: Sai. Nếu đã cấu hình `permitAll()` đúng thứ tự trên `SecurityFilterChain`, endpoint đó sẽ được
+        phép truy cập.
+    - id: C
+      answer: Spring Boot tự thêm filter chain mới sau bean của app.
+      explanation: Sai. Spring Boot dùng `@ConditionalOnMissingBean` cho `SecurityFilterChain` mặc định, nên khi
+        app định nghĩa bean này thì chain mặc định sẽ không được tạo.
+    - id: D
+      answer: Actuator tự cấu hình bảo mật bỏ qua mọi rule tùy chỉnh.
+      explanation: Sai. Actuator tuân theo cấu hình Spring Security của ứng dụng, không tự vượt qua các rule do
+        bạn định nghĩa.
+    correctAnswerId: A
+  - index: 5
+    question: '`management.server.port` thường được dùng vào mục đích nào?'
+    readmeRelated:
+      anchorList:
+      - overview-006
+      - actuator-startup-005
+      - actuator-startup-007
+      - endpoint-model-001
+      - endpoint-exposure-008
+      - management-infrastructure-001
+      - management-infrastructure-002
+      - prometheus-005
+      - production-operations-009
+      - troubleshooting-001
+      - troubleshooting-006
+      - troubleshooting-012
+      - integrated-practice-003
+      - integrated-practice-008
+      - integrated-practice-010
+    answers:
+    - id: A
+      answer: Chỉnh thời gian chờ phản hồi cho health indicator.
+      explanation: Sai. `management.server.port` thiết lập cổng mạng lắng nghe, không phải giá trị timeout của health
+        check.
+    - id: B
+      answer: Thay đổi port exporter Prometheus ở hệ giám sát.
+      explanation: Sai. Thuộc tính này cấu hình cổng HTTP của server quản trị ngay trong ứng dụng Spring Boot, không
+        cấu hình phía Prometheus server.
+    - id: C
+      answer: Đặt mức log mặc định cho các endpoint đang expose.
+      explanation: Sai. Mức log được cấu hình qua `logging.level.*`, không liên quan đến `management.server.port`.
+    - id: D
+      answer: Phục vụ endpoint quản trị trên một cổng khác ứng dụng.
+      explanation: Đúng. Đặt `management.server.port` (ví dụ `8081` tách khỏi `8080`) giúp tách biệt lưu lượng quản
+        trị/giám sát ra khỏi cổng phục vụ người dùng chính, thuận tiện chặn ở firewall/ingress.
+    correctAnswerId: D
+- groupID: 5
+  groupName: Chẩn Đoán Sự Cố Vận Hành và Kiểm Thử Probes
+  questions:
+  - index: 0
+    question: GET `/actuator/loggers/{name}` cho biết những gì về logger?
+    readmeRelated:
+      anchorList:
+      - endpoint-model-001
+      - endpoint-model-008
+      - logging-and-memory-001
+      - production-operations-001
+      - production-operations-011
+    answers:
+    - id: A
+      answer: Giá trị configuration property đã mask tại endpoint env.
+      explanation: Sai. Giá trị thuộc tính cấu hình nằm ở `/actuator/env`, không nằm trong `/actuator/loggers/{name}`.
+    - id: B
+      answer: Mức log cấu hình và mức log thực tế đang hiệu lực.
+      explanation: Đúng. Endpoint này trả về JSON gồm `configuredLevel` (mức cấu hình trực tiếp cho logger đó, có
+        thể null) và `effectiveLevel` (mức thực tế đang áp dụng do kế thừa từ logger cha).
+    - id: C
+      answer: Số lần gọi từng endpoint HTTP tính từ lúc boot.
+      explanation: Sai. Số lần gọi HTTP endpoint được theo dõi qua Micrometer metrics (như `http.server.requests`),
+        không phải tại `/actuator/loggers`.
+    - id: D
+      answer: Trạng thái readiness của pod và health tổng hợp.
+      explanation: Sai. Trạng thái health và readiness thuộc về `/actuator/health`.
+    correctAnswerId: B
+  - index: 1
+    question: POST đến `/actuator/loggers/{name}` với body hợp lệ có thể làm gì?
+    readmeRelated:
+      anchorList:
+      - endpoint-model-003
+      - endpoint-model-008
+      - logging-and-memory-002
+      - logging-and-memory-003
+      - production-operations-001
+      - production-operations-007
+      - production-operations-011
+      - troubleshooting-002
+      - integrated-practice-007
+      - integrated-practice-010
+    answers:
+    - id: A
+      answer: Điều chỉnh `configuredLevel` khi ứng dụng đang chạy.
+      explanation: 'Đúng. Gửi POST kèm `{"configuredLevel": "DEBUG"}` (hoặc `null` để reset) cho phép bật/tắt mức
+        log chi tiết ngay lúc runtime mà không cần khởi động lại ứng dụng.'
+    - id: B
+      answer: Chuyển các message log sang Prometheus registry.
+      explanation: Sai. Prometheus lưu metric số liệu, còn POST `/actuator/loggers/{name}` chỉ cập nhật cấp độ ghi
+        log của logger.
+    - id: C
+      answer: Khởi động lại ứng dụng để cập nhật logging tự động.
+      explanation: Sai. Ưu điểm chính của endpoint `loggers` là thay đổi động ngay khi đang chạy mà không cần restart.
+    - id: D
+      answer: Đổi mức log và ghi vĩnh viễn vào file cấu hình application.
+      explanation: Sai. Thay đổi qua `/actuator/loggers` chỉ có hiệu lực trong bộ nhớ của tiến trình hiện tại, sẽ
+        mất khi ứng dụng khởi động lại.
+    correctAnswerId: A
+  - index: 2
+    question: Endpoint `/actuator/conditions` hữu ích khi chẩn đoán vấn đề nào?
+    readmeRelated:
+      anchorList:
+      - actuator-startup-003
+      - endpoint-model-007
+      - configuration-diagnostics-006
+      - troubleshooting-003
+      - troubleshooting-013
+    answers:
+    - id: A
+      answer: Vì sao một bean có nhiều dependency đang được inject.
+      explanation: Sai. Quan hệ phụ thuộc giữa các bean được xem qua `/actuator/beans`, không phải `/actuator/conditions`.
+    - id: B
+      answer: Vì sao log level của một package bị thay đổi gần đây.
+      explanation: Sai. Thay đổi log level kiểm tra qua `/actuator/loggers`, không thuộc báo cáo điều kiện auto-configuration.
+    - id: C
+      answer: Vì sao request controller bị định tuyến sang URL khác.
+      explanation: Sai. Định tuyến URL của controller kiểm tra qua `/actuator/mappings`.
+    - id: D
+      answer: Vì sao một auto-configuration match hoặc không match.
+      explanation: Đúng. `/actuator/conditions` xuất báo cáo đánh giá các `@Conditional*` (`positiveMatches` và
+        `negativeMatches`), giúp biết chính xác auto-configuration nào đã được bật hoặc bị bỏ qua vì điều kiện gì.
+    correctAnswerId: D
+  - index: 3
+    question: Endpoint `/actuator/mappings` chủ yếu cung cấp loại dữ liệu nào?
+    readmeRelated:
+      anchorList:
+      - actuator-startup-005
+      - configuration-diagnostics-007
+    answers:
+    - id: A
+      answer: Danh sách metric name cùng measurement hiện tại.
+      explanation: Sai. Dữ liệu metric thuộc về `/actuator/metrics`, không phải `/actuator/mappings`.
+    - id: B
+      answer: Danh sách class bean và dependency injection graph.
+      explanation: Sai. Danh sách bean trong `ApplicationContext` do endpoint `/actuator/beans` cung cấp.
+    - id: C
+      answer: Danh sách thread đang chạy và trạng thái khóa lock.
+      explanation: Sai. Trạng thái các luồng và lock xem ở endpoint `/actuator/threaddump`.
+    - id: D
+      answer: Danh sách mapping HTTP hoặc handler đã đăng ký.
+      explanation: Đúng. `/actuator/mappings` liệt kê tất cả các request mapping (`@RequestMapping`, RouterFunction,
+        servlet, filter) cùng phương thức HTTP, path và handler tương ứng.
+    correctAnswerId: D
+  - index: 4
+    question: Khi cho tải `/actuator/heapdump`, rủi ro nào cần tính đến?
+    readmeRelated:
+      anchorList:
+      - endpoint-model-006
+      - endpoint-model-008
+      - access-security-011
+      - logging-and-memory-008
+      - logging-and-memory-009
+      - production-operations-007
+      - production-operations-011
+    answers:
+    - id: A
+      answer: Heap dump chỉ chứa số liệu Counter đã tổng hợp thành công.
+      explanation: Sai. Heap dump là ảnh chụp toàn bộ vùng nhớ heap của JVM, không phải tệp tóm tắt số liệu Counter.
+    - id: B
+      answer: Heap dump chỉ gồm metadata cấu hình của endpoint web.
+      explanation: Sai. Heap dump chứa toàn bộ các object sống trong bộ nhớ JVM tại thời điểm tạo dump.
+    - id: C
+      answer: Heap dump có thể chứa dữ liệu nhạy cảm và dung lượng lớn.
+      explanation: Đúng. Tệp HPROF từ `/actuator/heapdump` có thể chứa mật khẩu, token, PII đang nằm trong RAM và
+        kích thước lên tới hàng trăm MB/GB, dễ gây lộ dữ liệu và tốn băng thông/đĩa hoặc làm khựng JVM.
+    - id: D
+      answer: Heap dump bỏ qua các object session và thông tin của người dùng.
+      explanation: Sai. Tất cả các object session, chuỗi token hay dữ liệu người dùng đang tồn tại trên heap đều
+        bị ghi vào file heap dump.
+    correctAnswerId: C
+  - index: 5
+    question: Muốn `/actuator/httpexchanges` có dữ liệu trao đổi HTTP, thường cần gì?
+    readmeRelated:
+      anchorList:
+      - endpoint-model-007
+      - http-and-auditing-002
+      - http-and-auditing-003
+      - integrated-endpoints-009
+      - troubleshooting-003
+    answers:
+    - id: A
+      answer: Expose endpoint web mà không cần khai báo repository lưu.
+      explanation: Sai. Từ Spring Boot 3, nếu thiếu bean `HttpExchangeRepository` trong context thì endpoint `/actuator/httpexchanges`
+        thậm chí không được tự kích hoạt.
+    - id: B
+      answer: Cung cấp bean `HttpExchangeRepository` để ghi exchange.
+      explanation: Đúng. Spring Boot yêu cầu ứng dụng khai báo một bean `HttpExchangeRepository` (như `InMemoryHttpExchangeRepository`)
+        để ghi nhận và cung cấp lịch sử request/response cho `/actuator/httpexchanges`.
+    - id: C
+      answer: Thêm Prometheus registry để thu thập request/response.
+      explanation: Sai. `micrometer-registry-prometheus` dùng để xuất metric số liệu, không lưu lịch sử từng HTTP
+        exchange chi tiết.
+    - id: D
+      answer: Đặt `management.server.port` để bật ghi HTTP history.
+      explanation: Sai. Đổi cổng quản trị không tự kích hoạt bộ ghi nhận HTTP exchange.
+    correctAnswerId: B
+  - index: 6
+    question: Bài kiểm thử nào xác nhận readiness probe phản ánh trạng thái ứng dụng?
+    readmeRelated:
+      anchorList:
+      - health-groups-and-probes-005
+      - health-groups-and-probes-007
+      - health-groups-and-probes-011
+      - operations-lifecycle-005
+      - operations-lifecycle-009
+      - actuator-testing-002
+      - actuator-testing-003
+      - actuator-testing-012
+      - integrated-practice-002
+      - integrated-practice-009
+    answers:
+    - id: A
+      answer: Bật probes và kiểm tra readiness khi trạng thái thay đổi.
+      explanation: Đúng. Bật `management.endpoint.health.probes.enabled=true` trong test, phát sự kiện thay đổi
+        `ReadinessState` (ví dụ chuyển sang `REFUSING_TRAFFIC`) và kiểm tra `/actuator/health/readiness` trả `OUT_OF_SERVICE`
+        kèm HTTP `503`.
+    - id: B
+      answer: Kiểm tra endpoint `/actuator/metrics` có đủ tên meter.
+      explanation: Sai. Kiểm tra danh sách tên meter ở `/actuator/metrics` không xác nhận được hành vi chuyển trạng
+        thái của readiness probe.
+    - id: C
+      answer: Khởi động context và đếm số bean HealthIndicator đã tạo.
+      explanation: Sai. Đếm số lượng bean chỉ kiểm tra việc đăng ký, chưa kiểm chứng phản hồi HTTP khi `ReadinessState`
+        thay đổi.
+    - id: D
+      answer: Kiểm tra URL `/actuator/health` luôn trả `200 OK` qua HTTP.
+      explanation: Sai. Nếu chỉ kiểm tra `/actuator/health` luôn trả `200 OK` thì không kiểm thử được riêng `/actuator/health/readiness`
+        và trường hợp từ chối traffic.
+    correctAnswerId: A

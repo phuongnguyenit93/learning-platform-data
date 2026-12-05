@@ -1,4 +1,4 @@
-# Configuring Trace Export to OTLP or Zipkin
+# Configuring trace export to OTLP or Zipkin
 
 ## 1. What Problem Does Trace Export Solve?
 

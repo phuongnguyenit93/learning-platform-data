@@ -1,4 +1,4 @@
-# Managing show-details, show-components, and Health Viewing Permissions
+# Controlling show-details, show-components, and visibility roles
 
 A monitoring system only needs to know whether the application is operational; an operator, however, needs to know which component failed and the associated diagnostic data. If both call `/actuator/health`, how do you return the right amount of information to each?
 

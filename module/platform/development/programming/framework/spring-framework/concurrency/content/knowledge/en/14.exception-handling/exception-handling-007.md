@@ -1,4 +1,4 @@
-# Do Not Discard a Future and Lose Business Errors
+# Avoiding Ignored Futures That Silently Drop Business Errors
 
 ## 1. The problem: the task fails, yet the system does not know
 

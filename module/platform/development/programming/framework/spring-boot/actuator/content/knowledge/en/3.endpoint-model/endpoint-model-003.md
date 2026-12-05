@@ -1,4 +1,4 @@
-# Classifying Read, Write, and Delete Operations on Endpoints
+# Classifying read, write, and delete endpoint operations
 
 An Actuator endpoint can report the current state, change a setting, or remove management data. These are different operations even though they belong to the same management capability and can share part of a path.
 

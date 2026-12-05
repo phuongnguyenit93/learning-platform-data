@@ -1,4 +1,4 @@
-# Why External Dependency Checks Must Be Considered Differently for Liveness and Readiness
+# Why external dependencies belong in readiness rather than liveness
 
 An application may continue running normally in the JVM yet temporarily fail to complete requests because the database lost connectivity. Treating both conditions as the same can cause an orchestrator to restart applications en masse when the component that actually needs recovery is the database.
 

@@ -1,9 +1,9 @@
 menu:
 - slug: overview
-  title: Tổng quan
+  title: Overview
   childs:
   - slug: overview-001
-    title: Actuator là gì và giải quyết bài toán vận hành ứng dụng như thế nào
+    title: What Spring Boot Actuator is and how it solves operational visibility
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -12,7 +12,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: overview-002
-    title: Phân biệt khả năng quan sát, giám sát và chẩn đoán sự cố
+    title: Distinguishing observability, monitoring, and incident diagnostics
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -21,7 +21,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: overview-003
-    title: Vai trò của log, chỉ số đo lường (metrics) và dấu vết phân tán (traces)
+    title: Roles of logs, metrics, and distributed traces
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -30,7 +30,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: overview-004
-    title: Các khái niệm endpoint, health indicator, meter, observation và trace
+    title: 'Core concepts: endpoints, health indicators, meters, observations, and traces'
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -39,7 +39,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: overview-005
-    title: Quan hệ giữa Spring Boot Actuator, Micrometer và hệ thống giám sát bên ngoài
+    title: Relationship among Actuator, Micrometer, and external monitoring backends
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -48,7 +48,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: overview-006
-    title: Phân biệt endpoint quản trị với API nghiệp vụ
+    title: Distinguishing management endpoints from business APIs
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -57,7 +57,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: overview-007
-    title: Phạm vi hỗ trợ trong ứng dụng Servlet, Reactive và không có web
+    title: Support across Servlet, Reactive, and non-web applications
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -66,7 +66,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: overview-008
-    title: Lộ trình từ kiểm tra sức khỏe đến quan sát ứng dụng đang vận hành
+    title: Learning path from health checks to full runtime observability
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -75,10 +75,10 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: actuator-startup
-  title: Khởi tạo Actuator
+  title: Getting Started with Actuator
   childs:
   - slug: actuator-startup-001
-    title: Thêm spring-boot-starter-actuator bằng Maven hoặc Gradle
+    title: Adding spring-boot-starter-actuator with Maven or Gradle
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -87,7 +87,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: actuator-startup-002
-    title: Vai trò của mô-đun actuator và actuator-autoconfigure
+    title: Roles of spring-boot-actuator and spring-boot-actuator-autoconfigure
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -96,7 +96,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: actuator-startup-003
-    title: Nhận diện các thành phần được cấu hình tự động theo classpath và bean
+    title: Auto-configured components driven by classpath and beans
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -105,7 +105,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: actuator-startup-004
-    title: Chạy ứng dụng mẫu và gọi endpoint health đầu tiên
+    title: Running a sample app and calling the health endpoint
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -114,7 +114,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: actuator-startup-005
-    title: Đọc log khởi động để xác định endpoint được công bố
+    title: Reading startup logs to identify exposed endpoints
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -123,7 +123,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: actuator-startup-006
-    title: Tổ chức cấu hình management trong application.properties hoặc YAML
+    title: Organizing management.* properties in properties or YAML
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -132,7 +132,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: actuator-startup-007
-    title: Tách cấu hình quản trị theo môi trường phát triển, kiểm thử và production
+    title: Separating management settings across dev, test, and production
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -141,7 +141,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: actuator-startup-008
-    title: Kiểm tra bộ phiên bản Spring Boot, Micrometer và thư viện xuất dữ liệu
+    title: Aligning Spring Boot, Micrometer, and exporter library versions
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -150,10 +150,10 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: endpoint-model
-  title: Mô hình endpoint
+  title: Endpoint Model
   childs:
   - slug: endpoint-model-001
-    title: Định danh endpoint và quan hệ với đường dẫn /actuator
+    title: Endpoint IDs and mapping to /actuator paths
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -162,7 +162,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: endpoint-model-002
-    title: Phân biệt endpoint được bật, được công bố và được phép truy cập
+    title: Distinguishing enabled, exposed, and authorized endpoints
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -171,7 +171,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: endpoint-model-003
-    title: Phân loại thao tác đọc, ghi và xóa trên endpoint
+    title: Classifying read, write, and delete endpoint operations
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -180,7 +180,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: endpoint-model-004
-    title: Phân biệt giao tiếp HTTP với giao tiếp JMX
+    title: HTTP exposure vs. JMX exposure
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -189,7 +189,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: endpoint-model-005
-    title: Khám phá discovery page và liên kết giữa các endpoint
+    title: Using the discovery page and hypermedia endpoint links
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -198,7 +198,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: endpoint-model-006
-    title: Đọc kiểu nội dung và cấu trúc phản hồi của Actuator API
+    title: Understanding Actuator API media types and response payloads
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -207,7 +207,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: endpoint-model-007
-    title: Nhận diện điều kiện để endpoint tích hợp xuất hiện
+    title: Conditions required for built-in endpoints to activate
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -216,7 +216,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: endpoint-model-008
-    title: Phân biệt endpoint chỉ cung cấp thông tin với endpoint thay đổi trạng thái
+    title: Read-only diagnostic endpoints vs. state-mutating endpoints
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -225,10 +225,10 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: endpoint-exposure
-  title: Công bố endpoint
+  title: Endpoint Configuration and Exposure
   childs:
   - slug: endpoint-exposure-001
-    title: Bật hoặc tắt từng endpoint bằng management.endpoint.<id>.enabled
+    title: Enabling or disabling endpoints with management.endpoint.<id>.enabled
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -237,7 +237,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: endpoint-exposure-002
-    title: Lựa chọn cơ chế bật mặc định hoặc chỉ bật endpoint được chỉ định
+    title: Default enabled behavior vs. explicit opt-in policies
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -246,7 +246,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: endpoint-exposure-003
-    title: Cấu hình danh sách include và exclude cho HTTP
+    title: Configuring HTTP exposure include and exclude lists
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -255,7 +255,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: endpoint-exposure-004
-    title: Cấu hình danh sách include và exclude cho JMX
+    title: Configuring JMX exposure include and exclude lists
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -264,7 +264,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: endpoint-exposure-005
-    title: Thứ tự ưu tiên giữa exclude, include và trạng thái enabled
+    title: Precedence among exclude, include, and enabled flags
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -273,7 +273,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: endpoint-exposure-006
-    title: Sử dụng ký tự * trong cấu hình và quy tắc đặt dấu nháy trong YAML
+    title: Using wildcard * in YAML properties and proper quoting
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -282,7 +282,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: endpoint-exposure-007
-    title: Cấu hình discovery page và giới hạn phạm vi khám phá endpoint
+    title: Configuring and restricting the Actuator discovery page
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -291,7 +291,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: endpoint-exposure-008
-    title: Tùy chỉnh đường dẫn endpoint bằng base-path và path-mapping
+    title: Customizing paths with base-path and path-mapping
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -300,7 +300,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: endpoint-exposure-009
-    title: Cấu hình cache.time-to-live cho thao tác đọc đủ điều kiện
+    title: Configuring cache.time-to-live for read operations
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -309,10 +309,10 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: management-infrastructure
-  title: Hạ tầng quản trị
+  title: Management Server and Networking
   childs:
   - slug: management-infrastructure-001
-    title: Chạy Actuator trên cổng ứng dụng hoặc cổng quản trị riêng
+    title: Running Actuator on the main port vs. a dedicated management port
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -321,7 +321,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: management-infrastructure-002
-    title: Cấu hình management.server.port và địa chỉ mạng lắng nghe
+    title: Configuring management.server.port and bind address
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -330,7 +330,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: management-infrastructure-003
-    title: Phối hợp management base path với Servlet context path hoặc WebFlux base path
+    title: Combining management base path with Servlet context or WebFlux base path
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -339,7 +339,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: management-infrastructure-004
-    title: Nhận diện management context và hạ tầng web riêng khi tách cổng
+    title: Understanding the separate management web context on a custom port
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -348,7 +348,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: management-infrastructure-005
-    title: Cấu hình HTTPS cho cổng quản trị và quan hệ với HTTPS của ứng dụng
+    title: Configuring TLS/HTTPS on the management port independently
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -357,7 +357,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: management-infrastructure-006
-    title: Giới hạn khả năng truy cập qua mạng nội bộ, reverse proxy và firewall
+    title: Restricting management access via internal networks, proxies, and firewalls
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -366,7 +366,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: management-infrastructure-007
-    title: Cấu hình CORS cho endpoint quản trị khi có nhu cầu truy cập từ trình duyệt
+    title: Configuring CORS for Actuator endpoints when browser access is needed
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -375,7 +375,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: management-infrastructure-008
-    title: Xử lý URL, cổng và thông tin proxy trong môi trường container
+    title: Handling management URLs, ports, and proxies in containers
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -384,7 +384,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: management-infrastructure-009
-    title: Phân biệt tắt giao tiếp HTTP quản trị với tắt toàn bộ endpoint
+    title: Disabling HTTP management transport vs. disabling endpoints entirely
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -393,10 +393,10 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: access-security
-  title: Bảo mật truy cập
+  title: Securing Actuator Endpoints
   childs:
   - slug: access-security-001
-    title: Hành vi bảo mật Actuator khi có hoặc không có Spring Security
+    title: Actuator security behavior with and without Spring Security
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -405,7 +405,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: access-security-002
-    title: Ảnh hưởng của SecurityFilterChain tự khai báo đến cấu hình bảo mật mặc định
+    title: How custom SecurityFilterChain beans override default security
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -414,7 +414,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: access-security-003
-    title: Phân tách quy tắc bảo mật API nghiệp vụ và endpoint quản trị
+    title: Separating security rules for business APIs and Actuator endpoints
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -423,7 +423,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: access-security-004
-    title: Sử dụng EndpointRequest để khớp endpoint trong ứng dụng Servlet
+    title: Using EndpointRequest matchers in Servlet applications
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -432,7 +432,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: access-security-005
-    title: Cấu hình endpoint matcher và SecurityWebFilterChain trong ứng dụng Reactive
+    title: Configuring endpoint matchers and SecurityWebFilterChain in Reactive apps
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -441,7 +441,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: access-security-006
-    title: Thiết kế quyền truy cập tối thiểu cho người vận hành và hệ thống giám sát
+    title: Designing least-privilege roles for operators and scrapers
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -450,7 +450,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: access-security-007
-    title: Phân biệt xác thực truy cập endpoint với quyền xem chi tiết dữ liệu
+    title: Distinguishing endpoint access auth from detail visibility permissions
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -459,7 +459,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: access-security-008
-    title: Kiểm soát CSRF cho thao tác ghi hoặc xóa theo cơ chế xác thực
+    title: Handling CSRF for write and delete operations by auth scheme
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -468,7 +468,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: access-security-009
-    title: Giới hạn truy cập health và Prometheus theo nhu cầu hạ tầng
+    title: Scoping health and Prometheus access to infrastructure needs
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -477,7 +477,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: access-security-010
-    title: Che dữ liệu bằng show-values, roles và SanitizingFunction
+    title: Masking sensitive values with show-values, roles, and SanitizingFunction
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -486,7 +486,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: access-security-011
-    title: Bảo vệ heapdump, logfile, env và các endpoint có khả năng thay đổi trạng thái
+    title: Locking down heapdump, logfile, env, and mutating endpoints
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -495,7 +495,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: access-security-012
-    title: Kiểm chứng truy cập ẩn danh, sai quyền và đúng quyền trên cả cổng quản trị
+    title: Testing anonymous, unauthorized, and authorized calls on management ports
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -504,10 +504,10 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: platform-health
-  title: Health nền tảng
+  title: Core Health Checks
   childs:
   - slug: platform-health-001
-    title: Health endpoint biểu diễn sức khỏe ứng dụng như thế nào
+    title: How the health endpoint models application health
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -516,7 +516,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: platform-health-002
-    title: Cấu trúc status, components và details trong phản hồi health
+    title: Structure of status, components, and details in health JSON
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -525,7 +525,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: platform-health-003
-    title: Vai trò của HealthContributor, HealthIndicator và CompositeHealthContributor
+    title: Roles of HealthContributor, HealthIndicator, and CompositeHealthContributor
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -534,7 +534,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: platform-health-004
-    title: Ý nghĩa của UP, DOWN, OUT_OF_SERVICE và UNKNOWN
+    title: Semantics of UP, DOWN, OUT_OF_SERVICE, and UNKNOWN
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -543,7 +543,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: platform-health-005
-    title: Tổng hợp trạng thái bằng StatusAggregator
+    title: Aggregating component statuses with StatusAggregator
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -552,7 +552,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: platform-health-006
-    title: Ánh xạ trạng thái sức khỏe sang HTTP status bằng HttpCodeStatusMapper
+    title: Mapping health statuses to HTTP codes with HttpCodeStatusMapper
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -561,7 +561,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: platform-health-007
-    title: Quản lý show-details, show-components và quyền xem health
+    title: Controlling show-details, show-components, and visibility roles
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -570,7 +570,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: platform-health-008
-    title: Nhận diện health indicator tự cấu hình cho cơ sở dữ liệu, Redis, ổ đĩa và dịch vụ liên quan
+    title: Built-in auto-configured indicators for DB, Redis, disk, and brokers
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -579,7 +579,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: platform-health-009
-    title: Bật hoặc tắt từng indicator và các indicator mặc định
+    title: Enabling or disabling individual and default health indicators
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -588,7 +588,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: platform-health-010
-    title: Phân biệt sức khỏe kỹ thuật, khả năng phục vụ và tính đúng đắn nghiệp vụ
+    title: Technical health vs. traffic readiness vs. business correctness
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -597,10 +597,10 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: custom-health
-  title: Health tùy chỉnh
+  title: Custom Health Indicators
   childs:
   - slug: custom-health-001
-    title: Xây dựng HealthIndicator cho thành phần đặc thù của ứng dụng
+    title: Implementing a custom HealthIndicator for app-specific dependencies
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -609,7 +609,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-health-002
-    title: Định danh indicator từ tên bean và tổ chức đường dẫn thành phần
+    title: Deriving indicator names from bean names and component paths
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -618,7 +618,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-health-003
-    title: Tạo kết quả bằng Health.Builder với chi tiết có ý nghĩa chẩn đoán
+    title: Building diagnostic responses with Health.Builder
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -627,7 +627,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-health-004
-    title: Xử lý ngoại lệ và trạng thái suy giảm trong kiểm tra sức khỏe
+    title: Handling exceptions and degraded states inside health checks
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -636,7 +636,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-health-005
-    title: Thiết kế kiểm tra phụ thuộc ngoài với timeout và chi phí có giới hạn
+    title: Designing bounded-cost external dependency checks with timeouts
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -645,7 +645,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-health-006
-    title: Xây dựng ReactiveHealthIndicator mà không chặn luồng xử lý reactive
+    title: Building non-blocking ReactiveHealthIndicator implementations
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -654,7 +654,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-health-007
-    title: Kết hợp kiểm tra đồng bộ và reactive trong ứng dụng WebFlux
+    title: Mixing blocking and reactive health checks safely in WebFlux
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -663,7 +663,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-health-008
-    title: Tổ chức nhiều thành phần bằng composite health contributor
+    title: Grouping sub-components with CompositeHealthContributor
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -672,7 +672,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-health-009
-    title: Đăng ký hoặc loại bỏ contributor bằng HealthContributorRegistry
+    title: Registering or removing contributors dynamically via HealthContributorRegistry
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -681,7 +681,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-health-010
-    title: Phát hiện kiểm tra chậm và tránh thao tác gây thay đổi dữ liệu
+    title: Spotting slow health checks and avoiding mutating operations
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -690,10 +690,10 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: health-groups-and-probes
-  title: Nhóm health và probe
+  title: Health Groups and Probes
   childs:
   - slug: health-groups-and-probes-001
-    title: Tạo health group và chọn thành viên bằng include hoặc exclude
+    title: Defining health groups with include and exclude membership
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -702,7 +702,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: health-groups-and-probes-002
-    title: Chọn thành phần con của composite indicator và kiểm tra thành viên hợp lệ
+    title: Selecting nested composite members and validating group membership
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -711,7 +711,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: health-groups-and-probes-003
-    title: Tùy chỉnh chi tiết, vai trò, thứ tự trạng thái và HTTP status theo nhóm
+    title: Customizing details, roles, status order, and HTTP mapping per group
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -720,7 +720,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: health-groups-and-probes-004
-    title: Phân biệt liveness, readiness và startup probe
+    title: Distinguishing liveness, readiness, and startup probes
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -729,7 +729,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: health-groups-and-probes-005
-    title: Vai trò của ApplicationAvailability, LivenessState và ReadinessState
+    title: Roles of ApplicationAvailability, LivenessState, and ReadinessState
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -738,7 +738,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: health-groups-and-probes-006
-    title: Kích hoạt probe trong và ngoài môi trường Kubernetes
+    title: Enabling availability probes inside and outside Kubernetes
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -747,7 +747,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: health-groups-and-probes-007
-    title: Thiết lập endpoint health/liveness và health/readiness cho hạ tầng
+    title: Configuring health/liveness and health/readiness endpoints
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -756,7 +756,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: health-groups-and-probes-008
-    title: Công bố probe trên cổng chính với /livez, /readyz hoặc additional-path
+    title: Exposing probes on the main port via /livez, /readyz, or additional-path
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -765,7 +765,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: health-groups-and-probes-009
-    title: Vì sao kiểm tra phụ thuộc ngoài cần được cân nhắc khác nhau cho liveness và readiness
+    title: Why external dependencies belong in readiness rather than liveness
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -774,7 +774,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: health-groups-and-probes-010
-    title: Phối hợp chu kỳ kiểm tra, timeout và ngưỡng lỗi với thời gian khởi động
+    title: Tuning probe intervals, timeouts, and failure thresholds to startup time
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -783,7 +783,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: health-groups-and-probes-011
-    title: Quan sát trạng thái probe khi khởi động, ngừng nhận yêu cầu và tắt ứng dụng
+    title: Observing probe states across boot, draining, and shutdown
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -792,10 +792,10 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: application-info
-  title: Thông tin ứng dụng
+  title: Application Info
   childs:
   - slug: application-info-001
-    title: Vai trò của endpoint info và các InfoContributor
+    title: Role of the info endpoint and InfoContributor beans
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -804,7 +804,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: application-info-002
-    title: Quản lý contributor qua management.info và cấu hình mặc định
+    title: Enabling contributors via management.info.* properties
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -813,7 +813,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: application-info-003
-    title: Đưa thông tin được chọn từ info.* vào phản hồi
+    title: Exposing selected info.* properties in the payload
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -822,7 +822,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: application-info-004
-    title: Đọc metadata bản dựng từ META-INF/build-info.properties
+    title: Surfacing build metadata from META-INF/build-info.properties
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -831,7 +831,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: application-info-005
-    title: Đọc thông tin commit từ git.properties và lựa chọn chế độ công bố
+    title: Surfacing commit details from git.properties and detail modes
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -840,7 +840,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: application-info-006
-    title: Công bố thông tin Java, hệ điều hành và tiến trình
+    title: Exposing Java, OS, and process runtime info
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -849,7 +849,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: application-info-007
-    title: Xây dựng InfoContributor cho thông tin ứng dụng đặc thù
+    title: Writing a custom InfoContributor for app-specific metadata
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -858,7 +858,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: application-info-008
-    title: Truy vết phiên bản đang chạy mà không công bố bí mật hoặc dữ liệu cá nhân
+    title: Tracing running versions without leaking secrets or PII
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -867,7 +867,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: application-info-009
-    title: Phân biệt info với endpoint sbom và điều kiện cung cấp danh mục thành phần phần mềm
+    title: Distinguishing info from the sbom endpoint and SBOM prerequisites
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -876,10 +876,10 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: configuration-diagnostics
-  title: Chẩn đoán cấu hình
+  title: Configuration Diagnostics
   childs:
   - slug: configuration-diagnostics-001
-    title: Dùng endpoint env để xác định nguồn và thứ tự ưu tiên của cấu hình
+    title: Using the env endpoint to trace property sources and precedence
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -888,7 +888,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: configuration-diagnostics-002
-    title: Tra cứu một thuộc tính cụ thể và hiểu giá trị đã được che
+    title: Querying specific properties and understanding masked values
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -897,7 +897,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: configuration-diagnostics-003
-    title: Đọc endpoint configprops để kiểm tra bean gắn @ConfigurationProperties
+    title: Inspecting @ConfigurationProperties beans via configprops
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -906,7 +906,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: configuration-diagnostics-004
-    title: Phân biệt cấu hình đã khai báo với giá trị thực tế đã được liên kết
+    title: Declared config text vs. actually bound runtime values
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -915,7 +915,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: configuration-diagnostics-005
-    title: Khám phá bean, kiểu bean và quan hệ phụ thuộc bằng endpoint beans
+    title: Inspecting beans, types, scopes, and dependencies via beans
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -924,7 +924,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: configuration-diagnostics-006
-    title: Đọc endpoint conditions để giải thích cấu hình tự động khớp hoặc không khớp
+    title: Reading the conditions endpoint to explain auto-configuration
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -933,7 +933,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: configuration-diagnostics-007
-    title: Kiểm tra ánh xạ yêu cầu Servlet và Reactive bằng endpoint mappings
+    title: Inspecting Servlet and Reactive routes via mappings
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -942,7 +942,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: configuration-diagnostics-008
-    title: Đối chiếu endpoint chẩn đoán với log, profile và cấu hình môi trường
+    title: Cross-checking diagnostic endpoints against logs, profiles, and env
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -951,7 +951,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: configuration-diagnostics-009
-    title: Giới hạn thông tin cấu trúc và cấu hình được công bố trong production
+    title: Restricting structural and config endpoints in production
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -960,10 +960,10 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: logging-and-memory
-  title: Log và bộ nhớ
+  title: Logging and Runtime Dumps
   childs:
   - slug: logging-and-memory-001
-    title: Đọc mức log được cấu hình và mức log có hiệu lực bằng endpoint loggers
+    title: Reading configured vs. effective log levels via loggers
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -972,7 +972,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: logging-and-memory-002
-    title: Thay đổi hoặc khôi phục mức log của logger và logger group khi ứng dụng đang chạy
+    title: Updating and resetting logger or logger-group levels at runtime
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -981,7 +981,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: logging-and-memory-003
-    title: Phân biệt thay đổi mức log tạm thời với cấu hình được lưu lâu dài
+    title: Temporary runtime log changes vs. persisted configuration
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -990,7 +990,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: logging-and-memory-004
-    title: Sử dụng endpoint logfile khi ứng dụng đã cấu hình tệp log
+    title: Serving application logs via logfile when file logging is enabled
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -999,7 +999,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: logging-and-memory-005
-    title: Đọc từng phần tệp log bằng HTTP Range và kiểm soát thông tin nhạy cảm
+    title: Fetching partial logs with HTTP Range and scrubbing sensitive output
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1008,7 +1008,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: logging-and-memory-006
-    title: Lấy thread dump và nhận diện luồng bị chặn, chờ hoặc tranh chấp tài nguyên
+    title: Capturing threaddump to spot blocked, waiting, and contended threads
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1017,7 +1017,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: logging-and-memory-007
-    title: Tạo heap dump và kiểm tra định dạng phù hợp với JVM
+    title: Capturing heapdump and verifying JVM format compatibility
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1026,7 +1026,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: logging-and-memory-008
-    title: Đánh giá chi phí CPU, bộ nhớ, dung lượng đĩa và thời gian tạo dump
+    title: Assessing CPU, memory, disk, and pause overhead of dumps
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1035,7 +1035,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: logging-and-memory-009
-    title: Thu thập và lưu trữ dump an toàn để phân tích ngoài ứng dụng
+    title: Collecting and storing dumps securely for offline analysis
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1044,10 +1044,10 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: http-and-auditing
-  title: HTTP và kiểm toán
+  title: HTTP Exchanges and Auditing
   childs:
   - slug: http-and-auditing-001
-    title: Phân biệt lịch sử trao đổi HTTP với log truy cập, metrics và distributed tracing
+    title: HTTP exchanges vs. access logs, metrics, and distributed tracing
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1056,7 +1056,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: http-and-auditing-002
-    title: Kích hoạt endpoint httpexchanges bằng HttpExchangeRepository
+    title: Enabling httpexchanges by providing an HttpExchangeRepository
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1065,7 +1065,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: http-and-auditing-003
-    title: Sử dụng InMemoryHttpExchangeRepository cho chẩn đoán có giới hạn
+    title: Using InMemoryHttpExchangeRepository for bounded diagnostics
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1074,7 +1074,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: http-and-auditing-004
-    title: Lựa chọn thông tin yêu cầu, phản hồi và thời gian được ghi nhận
+    title: Configuring recorded request, response, and timing details
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1083,7 +1083,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: http-and-auditing-005
-    title: Kiểm soát dung lượng lưu, header nhạy cảm và dữ liệu cá nhân trong HTTP exchange
+    title: Controlling retention capacity, auth headers, and PII in exchanges
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1092,7 +1092,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: http-and-auditing-006
-    title: Vai trò của AuditEvent và AuditEventRepository
+    title: Roles of AuditEvent and AuditEventRepository
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1101,7 +1101,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: http-and-auditing-007
-    title: Đọc sự kiện đăng nhập, đăng nhập thất bại và từ chối truy cập
+    title: Tracking authentication success, failure, and access-denied events
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1110,7 +1110,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: http-and-auditing-008
-    title: Phát hành sự kiện kiểm toán đặc thù qua ApplicationEventPublisher
+    title: Publishing custom audit events via ApplicationEventPublisher
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1119,7 +1119,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: http-and-auditing-009
-    title: Tổ chức nơi lưu kiểm toán bền vững và phân biệt với bộ nhớ tạm
+    title: Building durable audit storage vs. in-memory ring buffers
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1128,7 +1128,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: http-and-auditing-010
-    title: Lọc truy vấn auditevents theo chủ thể, thời gian và loại sự kiện
+    title: Querying auditevents by principal, timestamp, and event type
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1137,10 +1137,10 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: metrics-foundation
-  title: Nền tảng metrics
+  title: Micrometer Metrics Foundations
   childs:
   - slug: metrics-foundation-001
-    title: Micrometer cung cấp lớp trừu tượng cho chỉ số đo lường như thế nào
+    title: How Micrometer abstracts application metrics across backends
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1149,7 +1149,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: metrics-foundation-002
-    title: Vai trò của Meter, Meter.Id, MeterRegistry và CompositeMeterRegistry
+    title: Roles of Meter, Meter.Id, MeterRegistry, and CompositeMeterRegistry
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1158,7 +1158,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: metrics-foundation-003
-    title: Định danh chỉ số bằng tên, tag và đơn vị đo
+    title: Identifying meters by name, tags, and base units
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1167,7 +1167,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: metrics-foundation-004
-    title: Phân biệt Counter, Gauge, Timer, DistributionSummary và LongTaskTimer
+    title: Counter, Gauge, Timer, DistributionSummary, and LongTaskTimer
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1176,7 +1176,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: metrics-foundation-005
-    title: Đọc các phép đo COUNT, TOTAL_TIME, MAX và VALUE đúng ngữ cảnh
+    title: Interpreting COUNT, TOTAL_TIME, MAX, and VALUE measurements
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1185,7 +1185,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: metrics-foundation-006
-    title: Phân biệt giá trị tích lũy, tốc độ thay đổi và giá trị tức thời
+    title: Cumulative totals vs. rates vs. instantaneous values
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1194,7 +1194,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: metrics-foundation-007
-    title: Quan hệ giữa đo lường, lấy mẫu và thời điểm hệ thống giám sát thu thập
+    title: Measurement, sampling, and monitoring collection intervals
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1203,7 +1203,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: metrics-foundation-008
-    title: Hiểu số lượng tổ hợp tag (cardinality) và tác động đến bộ nhớ
+    title: Tag cardinality explosion and its memory impact
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1212,7 +1212,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: metrics-foundation-009
-    title: Khám phá danh sách chỉ số bằng endpoint metrics
+    title: Listing available metric names via the metrics endpoint
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1221,7 +1221,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: metrics-foundation-010
-    title: Truy vấn metrics theo tên và tag, tránh hiểu nhầm kết quả đã tổng hợp
+    title: Querying metrics by name and tag without misreading aggregates
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1230,10 +1230,10 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: integrated-metrics
-  title: Metrics tích hợp
+  title: Built-In Metrics
   childs:
   - slug: integrated-metrics-001
-    title: 'Theo dõi JVM: heap, non-heap, GC, luồng và lớp đã nạp'
+    title: 'JVM metrics: heap, non-heap, GC pauses, threads, and classloading'
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1242,7 +1242,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: integrated-metrics-002
-    title: Theo dõi tiến trình, CPU, thời gian hoạt động và tệp đang mở
+    title: Process, CPU usage, uptime, and open file-descriptor metrics
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1251,7 +1251,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: integrated-metrics-003
-    title: Theo dõi dung lượng và phần đĩa còn trống
+    title: Disk space and free-space metrics
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1260,7 +1260,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: integrated-metrics-004
-    title: 'Quan sát HTTP server: số yêu cầu, độ trễ, mã phản hồi và mẫu URI'
+    title: 'HTTP server metrics: requests, latency, status codes, and URI templates'
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1269,7 +1269,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: integrated-metrics-005
-    title: Quan sát HTTP client được tạo từ builder do Spring Boot quản lý
+    title: HTTP client metrics for Spring-managed client builders
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1278,7 +1278,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: integrated-metrics-006
-    title: Đọc metrics Tomcat và điều kiện kích hoạt các chỉ số liên quan
+    title: Tomcat metrics and prerequisites for enabling server stats
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1287,7 +1287,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: integrated-metrics-007
-    title: Theo dõi connection pool của DataSource và HikariCP
+    title: DataSource and HikariCP connection pool metrics
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1296,7 +1296,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: integrated-metrics-008
-    title: Theo dõi cache hit, miss, kích thước và điều kiện hỗ trợ của cache provider
+    title: Cache hit, miss, and size metrics across cache providers
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1305,7 +1305,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: integrated-metrics-009
-    title: Theo dõi executor, task scheduler và hàng đợi công việc
+    title: Executor, task scheduler, and thread-pool queue metrics
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1314,7 +1314,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: integrated-metrics-010
-    title: Quan sát lời gọi Spring Data repository theo cơ chế được hỗ trợ
+    title: Spring Data repository metrics where supported
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1323,7 +1323,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: integrated-metrics-011
-    title: Nhận diện metrics Kafka, RabbitMQ và thư viện tích hợp theo dependency
+    title: Kafka, RabbitMQ, and integration metrics enabled by dependencies
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1332,7 +1332,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: integrated-metrics-012
-    title: Phân biệt chỉ số được thu tự động với phép đo cần cấu hình hoặc thư viện bổ sung
+    title: Auto-instrumented metrics vs. metrics needing extra config or libs
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1341,10 +1341,10 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: custom-metrics
-  title: Metrics tùy chỉnh
+  title: Custom Metrics
   childs:
   - slug: custom-metrics-001
-    title: Thiết kế chỉ số nghiệp vụ với tên, đơn vị và tag có phạm vi rõ ràng
+    title: Designing domain metrics with clear names, units, and bounded tags
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1353,7 +1353,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-metrics-002
-    title: Đăng ký Counter để đếm sự kiện theo chiều tăng
+    title: Registering Counters for monotonically increasing events
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1362,7 +1362,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-metrics-003
-    title: Đăng ký Timer để đo thời lượng và số lần thực hiện
+    title: Registering Timers for operation latency and counts
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1371,7 +1371,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-metrics-004
-    title: Sử dụng Timer.Sample để đo thao tác có nhiều nhánh kết thúc
+    title: Using Timer.Sample for multi-exit or async operations
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1380,7 +1380,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-metrics-005
-    title: Đăng ký Gauge và quản lý vòng đời đối tượng được quan sát
+    title: Registering Gauges while avoiding weak-reference pitfalls
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1389,7 +1389,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-metrics-006
-    title: Đo kích thước phân bố bằng DistributionSummary
+    title: Measuring value distributions with DistributionSummary
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1398,7 +1398,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-metrics-007
-    title: Theo dõi công việc dài bằng LongTaskTimer
+    title: Tracking in-flight long tasks with LongTaskTimer
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1407,7 +1407,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-metrics-008
-    title: Đóng gói phép đo dùng chung bằng MeterBinder
+    title: Packaging reusable metric sets with MeterBinder
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1416,7 +1416,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-metrics-009
-    title: Sử dụng @Timed và @Counted với cơ chế aspect phù hợp
+    title: Using @Timed and @Counted with AOP aspect configuration
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1425,7 +1425,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-metrics-010
-    title: Tránh ghi nhận trùng khi thao tác đã được tự động đo lường
+    title: Avoiding duplicate recording when auto-instrumentation already applies
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1434,7 +1434,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-metrics-011
-    title: Kiểm soát đăng ký meter trong vòng lặp và giải phóng meter không còn cần thiết
+    title: Preventing meter leaks in loops and removing stale meters
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1443,10 +1443,10 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: metrics-customization
-  title: Tùy biến metrics
+  title: Customizing Metrics
   childs:
   - slug: metrics-customization-001
-    title: Cấu hình tag chung bằng management.metrics.tags và MeterRegistryCustomizer
+    title: Setting common tags via management.metrics.tags and MeterRegistryCustomizer
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1455,7 +1455,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: metrics-customization-002
-    title: Áp dụng quy tắc đặt tên và hiểu cách registry chuyển đổi tên chỉ số
+    title: Applying naming conventions and registry name normalization
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1464,7 +1464,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: metrics-customization-003
-    title: Lọc, đổi tên hoặc từ chối meter bằng MeterFilter
+    title: Filtering, renaming, and denying meters with MeterFilter
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1473,7 +1473,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: metrics-customization-004
-    title: Giới hạn số giá trị tag và xử lý URI có số lượng giá trị quá lớn
+    title: Capping tag cardinality and bounding high-cardinality URIs
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1482,7 +1482,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: metrics-customization-005
-    title: Bật hoặc tắt nhóm metrics bằng management.metrics.enable
+    title: Enabling or disabling metric prefixes with management.metrics.enable
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1491,8 +1491,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: metrics-customization-006
-    title: Cấu hình histogram, percentile và ranh giới mục tiêu mức dịch vụ
-    status: ''
+    title: Configuring histograms, percentiles, and SLO buckets
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1500,8 +1500,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: metrics-customization-007
-    title: Phân biệt percentile tính tại ứng dụng với percentile tính từ histogram ở hệ thống giám sát
-    status: ''
+    title: Client-side percentiles vs. server-side histogram quantiles
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1509,8 +1509,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: metrics-customization-008
-    title: Giới hạn miền giá trị để kiểm soát số bucket và chi phí lưu trữ
-    status: ''
+    title: Setting min/max expected values to control bucket count
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1518,8 +1518,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: metrics-customization-009
-    title: Quản lý thời hạn phân bố, bộ đệm và ý nghĩa giá trị cực đại theo từng loại registry
-    status: ''
+    title: Managing distribution expiry, buffers, and decayed max behavior
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1527,8 +1527,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: metrics-customization-010
-    title: Phân biệt cấu hình quan sát chung với cấu hình riêng của một meter
-    status: ''
+    title: Global metrics config vs. per-meter distribution config
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1536,11 +1536,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: prometheus
-  title: Prometheus
+  title: Prometheus Integration
   childs:
   - slug: prometheus-001
-    title: Tích hợp micrometer-registry-prometheus và công bố endpoint prometheus
-    status: ''
+    title: Adding micrometer-registry-prometheus and exposing /actuator/prometheus
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1548,8 +1548,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: prometheus-002
-    title: Phân biệt JSON từ endpoint metrics với định dạng thu thập của Prometheus
-    status: ''
+    title: Actuator metrics JSON vs. Prometheus text exposition format
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1557,8 +1557,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: prometheus-003
-    title: Đọc tên metric, label, đơn vị và hậu tố sau khi chuyển đổi
-    status: ''
+    title: Reading converted metric names, labels, units, and suffixes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1566,8 +1566,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: prometheus-004
-    title: Hiểu count, sum và bucket của Timer hoặc DistributionSummary
-    status: ''
+    title: Understanding _count, _sum, and _bucket series for Timers
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1575,8 +1575,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: prometheus-005
-    title: Cấu hình mục tiêu scrape, đường dẫn, cổng và thông tin xác thực
-    status: ''
+    title: Configuring scrape targets, paths, ports, and scrape auth
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1584,8 +1584,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: prometheus-006
-    title: Phân biệt chu kỳ scrape với thời gian thực hiện phép đo trong ứng dụng
-    status: ''
+    title: Scrape interval vs. application measurement timing
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1593,8 +1593,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: prometheus-007
-    title: Tính tốc độ yêu cầu và tỷ lệ lỗi từ counter theo cửa sổ thời gian
-    status: ''
+    title: Computing request rates and error ratios from counters with rate()
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1602,8 +1602,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: prometheus-008
-    title: Ước lượng độ trễ phân vị từ histogram và chọn bucket phù hợp
-    status: ''
+    title: Estimating latency quantiles with histogram_quantile() and bucket design
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1611,8 +1611,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: prometheus-009
-    title: Phân biệt tổng hợp theo instance với tổng hợp theo service
-    status: ''
+    title: Per-instance metrics vs. service-wide aggregation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1620,8 +1620,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: prometheus-010
-    title: Kết nối dashboard Grafana và kiểm tra dữ liệu trước khi tạo cảnh báo
-    status: ''
+    title: Connecting Grafana dashboards and validating queries before alerting
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1629,8 +1629,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: prometheus-011
-    title: Nhận diện counter reset, nhãn không ổn định và dữ liệu gián đoạn
-    status: ''
+    title: Handling counter resets, label churn, and scrape gaps
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1638,11 +1638,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: metrics-export
-  title: Xuất metrics
+  title: Metrics Exporters
   childs:
   - slug: metrics-export-001
-    title: Phân biệt cơ chế kéo dữ liệu với cơ chế đẩy dữ liệu
-    status: ''
+    title: Pull-based scraping vs. push-based metrics publishing
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1650,8 +1650,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: metrics-export-002
-    title: Chọn MeterRegistry phù hợp với hệ thống giám sát
-    status: ''
+    title: Choosing the right MeterRegistry for your observability stack
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1659,8 +1659,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: metrics-export-003
-    title: Kết hợp nhiều registry và nhận diện vai trò của global registry
-    status: ''
+    title: Combining multiple registries and the global composite registry
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1668,8 +1668,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: metrics-export-004
-    title: Cấu hình xuất metrics qua OTLP
-    status: ''
+    title: Exporting metrics via OpenTelemetry Protocol (OTLP)
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1677,8 +1677,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: metrics-export-005
-    title: Tích hợp registry cho Datadog, InfluxDB hoặc StatsD theo nhu cầu
-    status: ''
+    title: Integrating Datadog, InfluxDB, or StatsD registries when needed
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1686,7 +1686,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: metrics-export-006
-    title: Quản lý endpoint nhận dữ liệu, thông tin xác thực và chu kỳ xuất
+    title: Configuring ingestion endpoints, API keys, and publish step intervals
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1695,7 +1695,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: metrics-export-007
-    title: Bật hoặc tắt từng registry và cơ chế xuất mặc định
+    title: Enabling or disabling individual registries and default exports
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1704,7 +1704,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: metrics-export-008
-    title: Kiểm soát lỗi kết nối, mất dữ liệu và chi phí khi hệ thống giám sát gián đoạn
+    title: Managing network failures, backpressure, and drop behavior
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1713,7 +1713,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: metrics-export-009
-    title: Phân biệt xuất metrics OTLP với xuất trace OTLP
+    title: Separating OTLP metrics export from OTLP trace export
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1722,10 +1722,10 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: observation
-  title: Observation
+  title: Micrometer Observation API
   childs:
   - slug: observation-001
-    title: Observation kết nối phép đo metrics và trace như thế nào
+    title: How Micrometer Observation unifies metrics and tracing
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1734,7 +1734,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: observation-002
-    title: Vai trò của ObservationRegistry, Observation.Context và ObservationHandler
+    title: Roles of ObservationRegistry, Observation.Context, and ObservationHandler
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1743,7 +1743,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: observation-003
-    title: Tạo Observation cho một thao tác nghiệp vụ
+    title: Instrumenting a business operation with Observation
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1752,7 +1752,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: observation-004
-    title: Quản lý vòng đời start, scope, error và stop
+    title: Managing the start, openScope, error, and stop lifecycle
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1761,7 +1761,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: observation-005
-    title: Phân biệt key-value có cardinality thấp và cardinality cao
+    title: Low-cardinality vs. high-cardinality KeyValues
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1770,7 +1770,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: observation-006
-    title: Tùy chỉnh tên và tag bằng ObservationConvention
+    title: Customizing names and tags with ObservationConvention
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1779,7 +1779,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: observation-007
-    title: Lọc hoặc bổ sung dữ liệu bằng ObservationPredicate và ObservationFilter
+    title: Filtering and enriching observations via Predicate and Filter
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1788,7 +1788,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: observation-008
-    title: Cấu hình key-value chung và bật hoặc tắt nhóm observation
+    title: Configuring global key-values and toggling observation groups
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1797,7 +1797,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: observation-009
-    title: Sử dụng @Observed cùng cơ chế aspect khi cần quan sát phương thức
+    title: Using @Observed with ObservedAspect for declarative instrumentation
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1806,7 +1806,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: observation-010
-    title: Truyền ngữ cảnh qua luồng, tác vụ bất đồng bộ và Reactor
+    title: Propagating observation context across threads, async, and Reactor
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1815,7 +1815,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: observation-011
-    title: Tránh tạo observation lồng không cần thiết khi framework đã tự quan sát
+    title: Avoiding redundant nested observations where Spring instruments automatically
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1824,10 +1824,10 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: distributed-tracing
-  title: Truy vết phân tán
+  title: Distributed Tracing
   childs:
   - slug: distributed-tracing-001
-    title: Phân biệt trace, span, quan hệ cha con và ngữ cảnh truyền qua dịch vụ
+    title: Traces, spans, parent-child links, and context propagation
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1836,7 +1836,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: distributed-tracing-002
-    title: Quan hệ giữa Micrometer Tracing, Observation và thư viện tracer
+    title: Relationship among Micrometer Tracing, Observation, and tracers
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1845,7 +1845,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: distributed-tracing-003
-    title: Lựa chọn bridge OpenTelemetry hoặc Brave và exporter tương thích
+    title: Choosing OpenTelemetry vs. Brave bridges and compatible exporters
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1854,7 +1854,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: distributed-tracing-004
-    title: Cấu hình xuất trace đến OTLP hoặc Zipkin
+    title: Configuring trace export to OTLP or Zipkin
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1863,7 +1863,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: distributed-tracing-005
-    title: Điều chỉnh xác suất lấy mẫu và hiểu giới hạn dữ liệu quan sát được
+    title: Tuning sampling probability and visibility trade-offs
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1872,7 +1872,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: distributed-tracing-006
-    title: Truyền trace qua RestTemplateBuilder, RestClient.Builder và WebClient.Builder
+    title: Propagating traces via RestTemplate, RestClient, and WebClient builders
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1881,7 +1881,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: distributed-tracing-007
-    title: Đọc và cấu hình định dạng truyền ngữ cảnh W3C hoặc B3
+    title: Configuring W3C Trace Context vs. B3 propagation headers
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1890,7 +1890,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: distributed-tracing-008
-    title: Liên kết log với traceId, spanId và MDC
+    title: Correlating application logs with traceId and spanId via MDC
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1899,7 +1899,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: distributed-tracing-009
-    title: Tạo span tùy chỉnh và ghi nhận lỗi theo phạm vi thao tác
+    title: Creating custom spans and recording scoped errors
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1908,7 +1908,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: distributed-tracing-010
-    title: Phân biệt baggage với tag và kiểm soát dữ liệu truyền giữa các dịch vụ
+    title: Baggage vs. span tags and controlling cross-service headers
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1917,7 +1917,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: distributed-tracing-011
-    title: Duy trì trace khi chuyển luồng hoặc đi qua chuỗi xử lý reactive
+    title: Preserving trace context across executors and Reactive pipelines
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1926,7 +1926,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: distributed-tracing-012
-    title: Nhận diện trace bị đứt, span trùng và cấu hình quan sát bị chồng lặp
+    title: Diagnosing broken traces, duplicate spans, and conflicting instrumentation
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1935,10 +1935,10 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: custom-endpoints
-  title: Endpoint tùy chỉnh
+  title: Custom Actuator Endpoints
   childs:
   - slug: custom-endpoints-001
-    title: Khi nào nên tạo endpoint Actuator thay vì controller nghiệp vụ
+    title: When to build an Actuator endpoint vs. a regular controller
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1947,7 +1947,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-endpoints-002
-    title: Định nghĩa endpoint bằng @Endpoint và đăng ký bean
+    title: Defining an endpoint with @Endpoint and bean registration
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1956,7 +1956,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-endpoints-003
-    title: Khai báo @ReadOperation, @WriteOperation và @DeleteOperation
+    title: Declaring @ReadOperation, @WriteOperation, and @DeleteOperation
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1965,7 +1965,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-endpoints-004
-    title: Ánh xạ operation sang HTTP method và mã phản hồi
+    title: Mapping operations to HTTP methods and status codes
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1974,7 +1974,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-endpoints-005
-    title: Ánh xạ tham số từ đường dẫn bằng @Selector
+    title: Binding path parameters with @Selector
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1983,7 +1983,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-endpoints-006
-    title: Nhận tham số truy vấn hoặc nội dung yêu cầu và kiểm soát tham số bắt buộc
+    title: Accepting query/body parameters and handling optionality
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -1992,7 +1992,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-endpoints-007
-    title: Chuyển đổi kiểu với ApplicationConversionService và @EndpointConverter
+    title: Type conversion with ApplicationConversionService and @EndpointConverter
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2001,7 +2001,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-endpoints-008
-    title: Vai trò của thông tin tên tham số khi biên dịch với -parameters
+    title: Role of the -parameters compiler flag for endpoint operations
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2010,7 +2010,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-endpoints-009
-    title: Thiết kế kiểu trả về, nội dung JSON và phản hồi tài nguyên
+    title: Designing return types, JSON payloads, and Resource responses
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2019,7 +2019,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-endpoints-010
-    title: Tùy chỉnh endpoint bằng @EndpointWebExtension hoặc @EndpointJmxExtension
+    title: Extending endpoints via @EndpointWebExtension and @EndpointJmxExtension
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2028,7 +2028,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-endpoints-011
-    title: Lựa chọn @WebEndpoint hoặc @JmxEndpoint khi chỉ hỗ trợ một công nghệ
+    title: Choosing @WebEndpoint or @JmxEndpoint for protocol-specific needs
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2037,7 +2037,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-endpoints-012
-    title: Kiểm tra Principal, SecurityContext và quyền thực hiện thao tác
+    title: Checking Principal, SecurityContext, and operation authorization
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2046,7 +2046,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-endpoints-013
-    title: Kiểm soát cache, chi phí thực thi và tính an toàn của thao tác quản trị
+    title: Managing caching, execution cost, and safety of admin actions
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2055,10 +2055,10 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: jmx
-  title: JMX
+  title: JMX Management
   childs:
   - slug: jmx-001
-    title: Vai trò của JMX, MBean và MBeanServer trong quản trị ứng dụng
+    title: Roles of JMX, MBeans, and MBeanServer in app management
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2067,7 +2067,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: jmx-002
-    title: Bật hỗ trợ Spring JMX và xác định endpoint được công bố
+    title: Enabling Spring JMX and exposing Actuator MBeans
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2076,7 +2076,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: jmx-003
-    title: Truy cập endpoint bằng công cụ JConsole hoặc công cụ JMX tương thích
+    title: Inspecting MBeans with JConsole or compatible JMX clients
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2085,7 +2085,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: jmx-004
-    title: Đọc thuộc tính và gọi operation trên MBean endpoint
+    title: Reading attributes and invoking operations on endpoint MBeans
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2094,7 +2094,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: jmx-005
-    title: Tùy chỉnh domain và tên MBean
+    title: Customizing JMX domains and MBean ObjectNames
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2103,7 +2103,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: jmx-006
-    title: Xử lý xung đột tên bằng unique-names khi có nhiều ApplicationContext
+    title: Resolving naming collisions with unique-names across contexts
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2112,7 +2112,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: jmx-007
-    title: Phân biệt endpoint Actuator qua JMX với metrics xuất qua JMX registry
+    title: JMX Actuator endpoints vs. Micrometer JmxMeterRegistry
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2121,7 +2121,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: jmx-008
-    title: Kiểm soát kết nối JMX từ xa, xác thực và bảo vệ dữ liệu quản trị
+    title: Securing remote JMX connections, auth, and management data
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2130,10 +2130,10 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: integrated-endpoints
-  title: Endpoint tích hợp
+  title: Built-In Operational Endpoints
   childs:
   - slug: integrated-endpoints-001
-    title: Khám phá cache bằng endpoint caches và phạm vi thao tác xóa cache
+    title: Inspecting and evicting caches via the caches endpoint
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2142,7 +2142,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: integrated-endpoints-002
-    title: Đọc tác vụ đã lên lịch bằng endpoint scheduledtasks
+    title: Inspecting scheduled jobs via scheduledtasks
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2151,7 +2151,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: integrated-endpoints-003
-    title: Đọc thông tin Quartz job, trigger và dữ liệu đã được che
+    title: Inspecting Quartz jobs, triggers, and masked metadata via quartz
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2160,7 +2160,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: integrated-endpoints-004
-    title: Kiểm tra lịch sử migration bằng endpoint flyway
+    title: Inspecting schema migration history via flyway
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2169,7 +2169,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: integrated-endpoints-005
-    title: Kiểm tra thay đổi cơ sở dữ liệu bằng endpoint liquibase
+    title: Inspecting database changelogs via liquibase
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2178,7 +2178,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: integrated-endpoints-006
-    title: Khám phá sơ đồ Spring Integration bằng endpoint integrationgraph
+    title: Inspecting Spring Integration flows via integrationgraph
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2187,7 +2187,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: integrated-endpoints-007
-    title: Tra cứu hoặc xóa session qua endpoint sessions khi dùng Spring Session phù hợp
+    title: Querying and invalidating sessions via Spring Session's sessions endpoint
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2196,7 +2196,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: integrated-endpoints-008
-    title: Đọc danh mục SBOM, vị trí tệp và các SBOM bổ sung được cấu hình
+    title: Serving Software Bills of Materials via the sbom endpoint
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2205,7 +2205,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: integrated-endpoints-009
-    title: Đánh giá điều kiện dependency, bean và quyền truy cập của từng endpoint tích hợp
+    title: Evaluating dependencies, beans, and access rules per built-in endpoint
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2214,10 +2214,10 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: operations-lifecycle
-  title: Vòng đời vận hành
+  title: Startup and Shutdown Lifecycle
   childs:
   - slug: operations-lifecycle-001
-    title: Quan sát thời gian khởi động qua endpoint startup
+    title: Inspecting startup timings via the startup endpoint
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2226,8 +2226,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: operations-lifecycle-002
-    title: Cấu hình BufferingApplicationStartup và giới hạn bộ đệm bước khởi động
-    status: ''
+    title: Configuring BufferingApplicationStartup and buffer capacity
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2235,8 +2235,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: operations-lifecycle-003
-    title: Phân biệt đọc snapshot với thao tác lấy và xóa dữ liệu startup đã thu
-    status: ''
+    title: Reading startup snapshots (GET) vs. draining startup steps (POST)
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2244,8 +2244,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: operations-lifecycle-004
-    title: Liên hệ dữ liệu startup với bean khởi tạo chậm và phụ thuộc ngoài
-    status: ''
+    title: Correlating startup steps with slow beans and external calls
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2253,8 +2253,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: operations-lifecycle-005
-    title: Theo dõi AvailabilityChangeEvent trong chu kỳ sống ứng dụng
-    status: ''
+    title: Tracking AvailabilityChangeEvent across the application lifecycle
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2262,8 +2262,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: operations-lifecycle-006
-    title: Bật endpoint shutdown có chủ đích và kiểm tra giới hạn hỗ trợ
-    status: ''
+    title: Enabling the shutdown endpoint intentionally and understanding risks
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2271,8 +2271,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: operations-lifecycle-007
-    title: Phân biệt gọi shutdown endpoint với cấu hình graceful shutdown của web server
-    status: ''
+    title: Calling shutdown vs. configuring graceful web-server shutdown
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2280,8 +2280,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: operations-lifecycle-008
-    title: Phối hợp ngừng nhận yêu cầu, hoàn tất yêu cầu đang xử lý và timeout tắt
-    status: ''
+    title: Coordinating traffic drain, in-flight completion, and shutdown timeouts
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2289,8 +2289,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: operations-lifecycle-009
-    title: Kiểm tra hành vi readiness và dữ liệu quan sát khi ứng dụng dừng
-    status: ''
+    title: Verifying readiness transitions and telemetry during shutdown
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2298,11 +2298,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: actuator-testing
-  title: Kiểm thử Actuator
+  title: Testing Actuator
   childs:
   - slug: actuator-testing-001
-    title: Kiểm thử HealthIndicator và InfoContributor độc lập
-    status: ''
+    title: Unit-testing HealthIndicator and InfoContributor beans
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2310,8 +2310,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: actuator-testing-002
-    title: Kiểm thử nội dung, HTTP status và phân quyền của health group
-    status: ''
+    title: Testing health group payloads, HTTP status codes, and visibility
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2319,8 +2319,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: actuator-testing-003
-    title: Kiểm thử endpoint qua @SpringBootTest và môi trường web thực
-    status: ''
+    title: Testing Actuator endpoints with @SpringBootTest and live web servers
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2328,8 +2328,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: actuator-testing-004
-    title: Sử dụng @LocalManagementPort khi cổng quản trị được tách riêng
-    status: ''
+    title: Using @LocalManagementPort when a separate management port is configured
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2337,8 +2337,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: actuator-testing-005
-    title: Chọn MockMvc, WebTestClient hoặc HTTP client theo hạ tầng cần kiểm chứng
-    status: ''
+    title: Choosing MockMvc, WebTestClient, or HTTP clients by test target
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2346,8 +2346,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: actuator-testing-006
-    title: Kiểm tra ma trận bật, công bố và bảo mật endpoint
-    status: ''
+    title: Testing the enabled, exposed, and secured endpoint matrix
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2355,8 +2355,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: actuator-testing-007
-    title: Kiểm thử endpoint tùy chỉnh cho tham số hợp lệ, thiếu và sai kiểu
-    status: ''
+    title: Testing custom endpoints with valid, missing, and invalid inputs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2364,8 +2364,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: actuator-testing-008
-    title: Xác minh dữ liệu nhạy cảm được che theo từng vai trò
-    status: ''
+    title: Asserting sensitive values are sanitized by role
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2373,8 +2373,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: actuator-testing-009
-    title: Kiểm thử meter bằng SimpleMeterRegistry và kiểm soát trạng thái giữa các lần chạy
-    status: ''
+    title: Testing custom meters with SimpleMeterRegistry and clean isolation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2382,8 +2382,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: actuator-testing-010
-    title: Kiểm thử Observation và tracing bằng công cụ hỗ trợ tương thích
-    status: ''
+    title: Testing Observations and spans with Micrometer test utilities
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2391,7 +2391,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: actuator-testing-011
-    title: Hiểu @AutoConfigureObservability và hành vi tự cấu hình trong kiểm thử
+    title: Understanding @AutoConfigureObservability in Spring Boot tests
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2400,7 +2400,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: actuator-testing-012
-    title: Mô phỏng phụ thuộc ngoài lỗi, probe chuyển trạng thái và hệ thống xuất dữ liệu gián đoạn
+    title: Simulating dependency outages, probe flips, and exporter failures
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2409,10 +2409,10 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: production-operations
-  title: Vận hành production
+  title: Production Operations
   childs:
   - slug: production-operations-001
-    title: Xác định tập endpoint tối thiểu cho từng môi trường và vai trò vận hành
+    title: Defining minimal exposed endpoints per environment and operator role
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2421,7 +2421,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: production-operations-002
-    title: Thiết kế nhãn service, instance, môi trường và phiên bản nhất quán
+    title: Standardizing service, instance, environment, and version tags
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2430,7 +2430,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: production-operations-003
-    title: Xây dựng dashboard cho lưu lượng, lỗi, độ trễ và mức sử dụng tài nguyên
+    title: Building RED/USE dashboards for traffic, errors, latency, and resources
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2439,7 +2439,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: production-operations-004
-    title: Phân biệt chỉ báo mức dịch vụ (SLI), mục tiêu mức dịch vụ (SLO) và ngưỡng cảnh báo
+    title: Distinguishing SLIs, SLOs, and actionable alert thresholds
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2448,7 +2448,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: production-operations-005
-    title: Chọn cảnh báo có cửa sổ thời gian và hướng dẫn xử lý rõ ràng
+    title: Designing time-windowed alerts backed by clear runbooks
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2457,7 +2457,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: production-operations-006
-    title: Kiểm soát chi phí tag, histogram, trace sampling và tần suất probe
+    title: Controlling tag cardinality, histogram buckets, sampling, and probe rates
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2466,7 +2466,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: production-operations-007
-    title: Quản lý dữ liệu cá nhân, thời hạn lưu và quyền đọc log, trace hoặc dump
+    title: Governing PII, retention, and access to logs, traces, and dumps
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2475,7 +2475,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: production-operations-008
-    title: Đảm bảo lỗi hệ thống giám sát không làm gián đoạn chức năng nghiệp vụ
+    title: Ensuring observability failures never degrade business requests
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2484,7 +2484,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: production-operations-009
-    title: Giám sát khả năng thu thập dữ liệu và nhận diện điểm mù của cổng quản trị riêng
+    title: Monitoring scrape health and blind spots of separate management ports
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2493,7 +2493,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: production-operations-010
-    title: Rà soát thay đổi endpoint, cấu hình và thư viện khi nâng cấp Spring Boot
+    title: Auditing endpoint, property, and library changes on Boot upgrades
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2502,7 +2502,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: production-operations-011
-    title: Tổ chức quy trình chẩn đoán từ cảnh báo đến metrics, trace, log và chứng cứ liên quan
+    title: Triaging incidents from alerts through metrics, traces, logs, and dumps
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2511,10 +2511,10 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: troubleshooting
-  title: Chẩn đoán sự cố
+  title: Troubleshooting Actuator
   childs:
   - slug: troubleshooting-001
-    title: Phân biệt lỗi 404 do sai đường dẫn, endpoint bị tắt hoặc chưa được công bố
+    title: Distinguishing 404s from wrong paths, disabled endpoints, or unexposed IDs
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2523,7 +2523,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: troubleshooting-002
-    title: Chẩn đoán lỗi 401, 403 và thao tác ghi bị chặn bởi CSRF
+    title: Diagnosing 401, 403, and CSRF rejections on write operations
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2532,7 +2532,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: troubleshooting-003
-    title: Tìm nguyên nhân endpoint không xuất hiện dù đã cấu hình include
+    title: Debugging endpoints missing despite being listed in include
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2541,7 +2541,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: troubleshooting-004
-    title: Xử lý health DOWN, UNKNOWN và kết quả không có chi tiết
+    title: Investigating DOWN/UNKNOWN health and missing component details
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2550,7 +2550,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: troubleshooting-005
-    title: Tìm nguyên nhân health group có thành viên không tồn tại hoặc ánh xạ status sai
+    title: Fixing invalid health group members or wrong HTTP status mappings
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2559,7 +2559,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: troubleshooting-006
-    title: Phân tích probe thành công trong khi ứng dụng không nhận được yêu cầu
+    title: Debugging passing probes when live business traffic still fails
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2568,7 +2568,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: troubleshooting-007
-    title: Chẩn đoán metrics chưa xuất hiện do chưa phát sinh phép đo hoặc thiếu binder
+    title: Diagnosing missing metrics from lazy registration or missing binders
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2577,7 +2577,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: troubleshooting-008
-    title: Xử lý tên chỉ số hoặc tag khác nhau giữa metrics endpoint và exporter
+    title: Resolving metric name and tag mismatches between /metrics and exporters
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2586,7 +2586,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: troubleshooting-009
-    title: Chẩn đoán Gauge bị mất dữ liệu và số lượng meter tăng không kiểm soát
+    title: Fixing NaN Gauges from GC'd targets and unbounded meter growth
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2595,7 +2595,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: troubleshooting-010
-    title: Tìm nguyên nhân Prometheus scrape lỗi hoặc registry không xuất được dữ liệu
+    title: Troubleshooting Prometheus scrape failures and OTLP export errors
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2604,7 +2604,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: troubleshooting-011
-    title: Khôi phục liên kết trace khi thiếu builder, propagation hoặc ngữ cảnh bất đồng bộ
+    title: Restoring broken trace links from missing builders or async context loss
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2613,7 +2613,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: troubleshooting-012
-    title: Xử lý trùng tên MBean, sai cổng quản trị và xung đột cấu hình theo môi trường
+    title: Fixing duplicate MBean names, wrong management ports, and profile conflicts
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2622,7 +2622,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: troubleshooting-013
-    title: Đối chiếu triệu chứng với conditions, cấu hình có hiệu lực và bộ phiên bản thư viện
+    title: Cross-checking symptoms with conditions, env, and library versions
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2631,10 +2631,10 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: integrated-practice
-  title: Thực hành tổng hợp
+  title: Integrated Practice
   childs:
   - slug: integrated-practice-001
-    title: Tạo ứng dụng có health và info với tập endpoint công bố tối thiểu
+    title: Building an app with health and info and minimal endpoint exposure
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2643,7 +2643,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: integrated-practice-002
-    title: Xây dựng health indicator cho phụ thuộc ngoài và nhóm readiness phù hợp
+    title: Writing an external dependency HealthIndicator and readiness group
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2652,7 +2652,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: integrated-practice-003
-    title: Thiết lập cổng quản trị riêng và kiểm thử quyền truy cập
+    title: Configuring a dedicated management port and testing access control
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2661,7 +2661,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: integrated-practice-004
-    title: Thêm metrics nghiệp vụ với tag được giới hạn
+    title: Adding business metrics with bounded low-cardinality tags
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2670,7 +2670,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: integrated-practice-005
-    title: Thu thập metrics bằng Prometheus và xây dựng dashboard Grafana
+    title: Scraping metrics with Prometheus and building a Grafana dashboard
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2679,7 +2679,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: integrated-practice-006
-    title: Quan sát một lời gọi qua hai dịch vụ với trace và log được liên kết
+    title: Tracing a two-service call with correlated traceId and logs
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2688,7 +2688,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: integrated-practice-007
-    title: Tạo endpoint quản trị có thao tác ghi và bộ kiểm thử bảo mật
+    title: Building a custom @WriteOperation endpoint with security tests
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2697,7 +2697,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: integrated-practice-008
-    title: Mô phỏng database lỗi, HTTP chậm và tài nguyên cạn để thực hành chẩn đoán
+    title: Simulating DB outages, slow HTTP, and pool exhaustion for diagnostics
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2706,7 +2706,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: integrated-practice-009
-    title: Kiểm chứng quy trình khởi động, readiness và graceful shutdown
+    title: Verifying startup timings, readiness flips, and graceful shutdown
     status: TRANSLATE
     difficult: ''
     focus: ''
@@ -2715,7 +2715,7 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: integrated-practice-010
-    title: Hoàn thiện cấu hình vận hành cùng hướng dẫn đọc tín hiệu và xử lý sự cố
+    title: Finalizing production config with telemetry and incident runbooks
     status: TRANSLATE
     difficult: ''
     focus: ''

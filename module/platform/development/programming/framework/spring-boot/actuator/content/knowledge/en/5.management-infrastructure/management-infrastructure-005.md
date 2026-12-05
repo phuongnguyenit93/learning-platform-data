@@ -1,4 +1,4 @@
-# Configuring HTTPS for the Management Port and Its Relationship With Application HTTPS
+# Configuring TLS/HTTPS on the management port independently
 
 ## 1. Identify Where TLS Terminates
 

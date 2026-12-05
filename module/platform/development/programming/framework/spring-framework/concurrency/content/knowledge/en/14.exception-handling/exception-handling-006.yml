@@ -1,3 +1,3 @@
-menuLevel1: Xử lý ngoại lệ
-menuLevel2: Phân biệt phục hồi bằng giá trị thay thế với chỉ quan sát lỗi
+menuLevel1: Exception Handling
+menuLevel2: Fallback Recovery vs. Side-Effect Error Observation
 status: TRANSLATE

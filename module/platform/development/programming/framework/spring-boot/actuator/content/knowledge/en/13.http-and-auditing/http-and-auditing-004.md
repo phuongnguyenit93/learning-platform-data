@@ -1,4 +1,4 @@
-# Selecting Recorded Request, Response, and Timing Information
+# Configuring recorded request, response, and timing details
 
 ## 1. Record enough to answer the question while knowing what data is retained
 

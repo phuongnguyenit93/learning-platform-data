@@ -1,4 +1,4 @@
-# Finding Why Prometheus Scraping Fails or the Registry Exports No Data
+# Troubleshooting Prometheus scrape failures and OTLP export errors
 
 ## 1. Understand the Path of a Measurement Properly
 

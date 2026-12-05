@@ -1,4 +1,4 @@
-# Reading Scheduled Tasks with the `scheduledtasks` Endpoint
+# Inspecting scheduled jobs via scheduledtasks
 
 ## 1. From Operational Question to Readable Information
 

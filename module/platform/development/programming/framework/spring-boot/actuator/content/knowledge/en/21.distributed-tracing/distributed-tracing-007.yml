@@ -1,3 +1,3 @@
-menuLevel1: Truy vết phân tán
-menuLevel2: Đọc và cấu hình định dạng truyền ngữ cảnh W3C hoặc B3
+menuLevel1: Distributed Tracing
+menuLevel2: Configuring W3C Trace Context vs. B3 propagation headers
 status: TRANSLATE

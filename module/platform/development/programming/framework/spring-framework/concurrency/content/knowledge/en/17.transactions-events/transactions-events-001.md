@@ -1,4 +1,4 @@
-# Regular Thread-Bound Transactions Do Not Propagate Automatically Into @Async Tasks
+# Thread-Bound Transactions Do Not Propagate into @Async Tasks
 
 ## 1. The Phenomenon: Caller Has @Transactional, Yet Worker Is Not in the Same Transaction
 

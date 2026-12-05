@@ -1,4 +1,4 @@
-# Exploring Spring Integration Graphs with the integrationgraph Endpoint
+# Inspecting Spring Integration flows via integrationgraph
 
 An application receives messages through a channel, transforms data, and forwards them to the next handler. As the number of flows grows, reading individual Java classes no longer makes it clear how components are wired together in the initialized application. Spring Boot Actuator's `integrationgraph` endpoint provides a graph model of Spring Integration components to answer that question.
 

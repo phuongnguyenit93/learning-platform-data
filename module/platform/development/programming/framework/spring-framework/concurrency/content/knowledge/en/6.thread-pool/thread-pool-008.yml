@@ -1,3 +1,3 @@
-menuLevel1: Nhóm luồng
-menuLevel2: Khởi động trước luồng cơ bản bằng prestartAllCoreThreads
+menuLevel1: Thread Pool Mechanics
+menuLevel2: Pre-Starting Core Threads with prestartAllCoreThreads
 status: TRANSLATE

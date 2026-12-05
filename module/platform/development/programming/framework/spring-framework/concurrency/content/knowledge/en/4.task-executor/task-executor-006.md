@@ -1,4 +1,4 @@
-# Distinguishing TaskExecutor from TaskScheduler in Spring Framework
+# Distinguishing TaskExecutor from TaskScheduler
 
 In Spring Framework, **`TaskExecutor` answers the question "by what mechanism will this work be executed?"**, whereas **`TaskScheduler` answers the question "when should this work be triggered?"**. Both deal with tasks (`Runnable`), yet they differ in API contract, triggering model, timing semantics, return objects, and operational concerns.
 

@@ -1,4 +1,4 @@
-# Registering a Gauge and Managing the Lifecycle of the Observed Object
+# Registering Gauges while avoiding weak-reference pitfalls
 
 ## 1. What Does a Gauge Measure in Custom Metrics?
 

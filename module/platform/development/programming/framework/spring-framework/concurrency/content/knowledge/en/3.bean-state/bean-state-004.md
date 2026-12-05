@@ -1,4 +1,4 @@
-# Keeping Per-Request Data Separate from Bean State in Spring
+# Keeping Per-Request Data Separate from Bean State
 
 When multiple HTTP requests arrive simultaneously, Spring can let different threads invoke **the same controller or service object**. If that bean stores a username, request parameter, trace ID, or temporary processing data in a **shared field**, one request can overwrite another request's data. The consequence is not merely wrong results: for user-bound data, it can also be **cross-request data leakage**.
 

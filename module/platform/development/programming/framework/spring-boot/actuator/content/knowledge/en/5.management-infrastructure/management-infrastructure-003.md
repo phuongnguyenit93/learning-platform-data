@@ -1,4 +1,4 @@
-# Coordinating Management Base Path with Servlet Context Path or WebFlux Base Path
+# Combining management base path with Servlet context or WebFlux base path
 
 ## 1. Viewing the Management URL Layer by Layer
 

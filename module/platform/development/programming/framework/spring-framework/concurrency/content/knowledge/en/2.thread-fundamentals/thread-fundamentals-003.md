@@ -1,4 +1,4 @@
-# Future and CompletableFuture: Representing Unfinished Work
+# Representing Pending Work with Future and CompletableFuture
 
 In Java, a regular method call returns a result once the method has finished running. For a task running on another thread, when dispatching the work we may **not have the result yet**. **Future** and **CompletableFuture** provide an object representing a result that will become available in the future, including the possibility of failure or cancellation.
 

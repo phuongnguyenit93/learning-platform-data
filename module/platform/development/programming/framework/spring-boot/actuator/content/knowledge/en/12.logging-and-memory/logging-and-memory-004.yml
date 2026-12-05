@@ -1,3 +1,3 @@
-menuLevel1: Log và bộ nhớ
-menuLevel2: Sử dụng endpoint logfile khi ứng dụng đã cấu hình tệp log
+menuLevel1: Logging and Runtime Dumps
+menuLevel2: Serving application logs via logfile when file logging is enabled
 status: TRANSLATE

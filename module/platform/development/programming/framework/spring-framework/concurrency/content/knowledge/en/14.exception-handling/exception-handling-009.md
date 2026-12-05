@@ -1,4 +1,4 @@
-# Defining Bounded Retry Policies and Re-Execution Safety
+# Defining Bounded Retry Policies and Idempotency Safety
 
 > **Module:** Spring Framework – concurrency  
 > **Group:** Exception Handling  

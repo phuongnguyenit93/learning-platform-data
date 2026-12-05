@@ -1,4 +1,4 @@
-# Error-Catching Limits of TaskDecorator When Tasks Are Wrapped in a Future
+# Limits of Catching Errors in TaskDecorator When Wrapped in Future
 
 ## 1. The problem: why can't try/catch inside TaskDecorator catch the error?
 

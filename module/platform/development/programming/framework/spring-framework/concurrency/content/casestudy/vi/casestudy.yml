@@ -5417,6 +5417,7 @@ caseStudy:
       \ `timedOut.get()` nhảy sớm ra ngoài.\n"
     readmeRelated:
       anchorList:
+      - overview-001
       - overview-003
       - thread-fundamentals-003
       - task-executor-004
@@ -6580,6 +6581,7 @@ caseStudy:
       - timeout-cancellation-004
       - timeout-cancellation-005
       - timeout-cancellation-009
+      - scheduler-selection-009
   - index: 29
     situation: Đội tạo CompletableFuture trong một bean singleton và dùng lại cho nhiều request; request đầu hoàn
       thành future khiến những request sau nhận dữ liệu cũ của khách trước.
@@ -7044,6 +7046,7 @@ caseStudy:
       - scheduler-selection-001
       - scheduler-selection-002
       - scheduler-selection-003
+      - scheduler-selection-006
   - index: 1
     situation: Đội chuyển job từ fixedRate sang fixedDelay sau một lần chậm; thời điểm chạy tính từ lúc tác vụ trước
       kết thúc nên số lần đồng bộ mỗi giờ khác dự toán.
@@ -8681,6 +8684,8 @@ caseStudy:
       - scheduler-selection-001
       - scheduler-selection-004
       - scheduler-selection-005
+      - scheduler-selection-006
+      - scheduler-selection-008
   - index: 5
     situation: Đội phát triển thử lịch @Scheduled bằng cách gọi thẳng method; bộ test không phát hiện cron sai timezone
       hoặc không có TaskScheduler trong context thật.
@@ -9366,6 +9371,9 @@ caseStudy:
     readmeRelated:
       anchorList:
       - overview-007
+      - scheduler-selection-006
+      - scheduler-selection-008
+      - scheduler-selection-009
   - index: 16
     situation: Ứng dụng có một job phát lại message lỗi; retry lặp lại theo lịch mà không phân biệt lỗi vĩnh viễn,
       dẫn tới cùng poison message được xử lý bất tận.
@@ -11558,6 +11566,7 @@ caseStudy:
       - overview-006
       - overview-008
       - thread-fundamentals-004
+      - thread-fundamentals-005
       - thread-fundamentals-006
       - bean-state-001
       - bean-state-002

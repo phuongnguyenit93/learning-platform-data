@@ -1,3 +1,3 @@
-menuLevel1: Xử lý ngoại lệ
-menuLevel2: Không bỏ qua Future rồi đánh mất lỗi nghiệp vụ
+menuLevel1: Exception Handling
+menuLevel2: Avoiding Ignored Futures That Silently Drop Business Errors
 status: TRANSLATE

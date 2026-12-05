@@ -1,4 +1,4 @@
-# Capturing Appropriate Input Data Before Handing Off to Another Thread
+# Snapshotting Input Data Before Crossing Thread Boundaries
 
 In a **Spring Framework - concurrency** application, an HTTP request may receive input, call a service, and then hand off part of the work to an **Executor**, **@Async**, or **CompletableFuture**. At handoff time, the other thread may not have started running yet; it might not even run until after the HTTP request has finished. If the asynchronous task continues referencing data that **can mutate, be freed, or fall out of valid scope**, results become unstable and there is a risk of leaking data across requests.
 

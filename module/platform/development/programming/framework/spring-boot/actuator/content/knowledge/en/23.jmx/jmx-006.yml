@@ -1,3 +1,3 @@
-menuLevel1: JMX
-menuLevel2: Xử lý xung đột tên bằng unique-names khi có nhiều ApplicationContext
+menuLevel1: JMX Management
+menuLevel2: Resolving naming collisions with unique-names across contexts
 status: TRANSLATE

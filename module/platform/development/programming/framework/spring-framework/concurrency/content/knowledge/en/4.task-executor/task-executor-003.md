@@ -1,4 +1,4 @@
-# AsyncTaskExecutor and the submit() Methods
+# AsyncTaskExecutor and submit() Methods
 
 > **Topic:** Spring Framework – concurrency  
 > **Knowledge Area:** TaskExecutor  

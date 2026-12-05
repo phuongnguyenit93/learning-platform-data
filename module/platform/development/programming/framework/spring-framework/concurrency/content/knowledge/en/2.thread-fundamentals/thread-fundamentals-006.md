@@ -1,4 +1,4 @@
-# Locks, Atomic Variables, and Concurrent Data Structures in Java
+# Locks, Atomic Variables, and Concurrent Data Structures
 
 In a Spring application, multiple HTTP requests, `@Async` tasks, `@Scheduled` jobs, or background threads may access the same object. If the object holds mutable state, simply using a `HashMap` or a plain `int` variable is not enough to guarantee correct results. This lesson focuses on synchronization mechanisms in Java (`java.util.concurrent`) and how to choose among them when writing Spring applications.
 

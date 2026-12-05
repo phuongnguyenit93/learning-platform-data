@@ -1,4 +1,4 @@
-# Endpoint Identity and Relationship with the /actuator Path
+# Endpoint IDs and mapping to /actuator paths
 
 ## 1. health Is the Identity, /actuator/health Is the Path
 

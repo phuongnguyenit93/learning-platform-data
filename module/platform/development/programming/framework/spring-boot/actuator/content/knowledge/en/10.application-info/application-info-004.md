@@ -1,4 +1,4 @@
-# Reading Build Metadata from META-INF/build-info.properties
+# Surfacing build metadata from META-INF/build-info.properties
 
 When two machines run the same application yet produce different results, the first question is usually: "Are both machines actually running the same build?". Information in the source repository cannot answer that: the deployed JAR file may have been created from an earlier build.
 

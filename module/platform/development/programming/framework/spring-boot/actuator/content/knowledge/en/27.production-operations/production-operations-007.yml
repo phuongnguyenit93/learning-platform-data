@@ -1,3 +1,3 @@
-menuLevel1: Vận hành production
-menuLevel2: Quản lý dữ liệu cá nhân, thời hạn lưu và quyền đọc log, trace hoặc dump
+menuLevel1: Production Operations
+menuLevel2: Governing PII, retention, and access to logs, traces, and dumps
 status: TRANSLATE

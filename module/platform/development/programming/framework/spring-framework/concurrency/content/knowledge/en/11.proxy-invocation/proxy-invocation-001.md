@@ -1,4 +1,4 @@
-# Call Path from Caller Through Proxy to Asynchronous Task
+# Call Path from Caller Through the Proxy to Asynchronous Execution
 
 ## 1. The Core Question: Who Actually Executes an @Async Method?
 

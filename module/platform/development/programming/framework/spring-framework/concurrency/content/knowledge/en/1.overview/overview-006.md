@@ -1,4 +1,4 @@
-# Guarantees Spring Provides vs. Responsibilities of Business Code
+# Guarantees Provided by Spring vs. Application Code Responsibilities
 
 > **Scope:** Spring Framework – concurrency, **Overview** section. This lesson draws the exact line between mechanisms managed by Spring and correctness when multiple requests, threads, tasks, and instances execute concurrently, which business code must protect itself.
 

@@ -1,4 +1,4 @@
-# Distinguishing Bean Scope from Synchronization Mechanisms in the Spring Framework
+# Bean Scopes vs. Synchronization Mechanisms
 
 ## Objectives
 

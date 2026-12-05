@@ -1,4 +1,4 @@
-# Externalizing Thread Pool Parameters and Rejecting Invalid Values
+# Externalizing Pool Parameters and Validating Invalid Values
 
 In Spring Framework, resource configuration for `ThreadPoolTaskExecutor` governs how an application accepts and processes tasks: core workers, worker limits, queue capacity, idle worker retention time, and overload behavior. These values often need to change across development machines, test environments, and production. If they are hardcoded across Java classes, tuning easily drifts and becomes hard to trace.
 

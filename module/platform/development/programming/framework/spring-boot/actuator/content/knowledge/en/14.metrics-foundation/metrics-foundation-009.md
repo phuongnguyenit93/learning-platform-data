@@ -1,4 +1,4 @@
-# Discovering Available Metrics with the Metrics Endpoint
+# Listing available metric names via the metrics endpoint
 
 ## 1. Start with the question "which metrics does this application currently have?"
 

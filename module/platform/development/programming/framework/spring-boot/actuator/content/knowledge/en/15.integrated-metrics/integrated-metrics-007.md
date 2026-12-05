@@ -1,4 +1,4 @@
-# Monitoring DataSource and HikariCP Connection Pools
+# DataSource and HikariCP connection pool metrics
 
 ## 1. Why Look at the Connection Pool?
 

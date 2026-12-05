@@ -1,4 +1,4 @@
-# Estimating Capacity and Validating with Load Measurements
+# Estimating Capacity and Validating Under Load Testing
 
 ## 1. Goal: From Prediction to Measured Limits
 

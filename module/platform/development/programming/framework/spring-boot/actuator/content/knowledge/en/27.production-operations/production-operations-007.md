@@ -1,4 +1,4 @@
-# Managing Personal Data, Retention Periods, and Read Permissions for Logs, Traces, or Dumps
+# Governing PII, retention, and access to logs, traces, and dumps
 
 > Scope: operating Spring Boot Actuator 3.3.x applications. Configuration snippets are technical examples; retention periods in this article belong to a hypothetical policy and must be re-determined based on intended use and requirements applicable to the real system.
 

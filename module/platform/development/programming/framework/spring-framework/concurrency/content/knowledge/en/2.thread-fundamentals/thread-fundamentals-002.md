@@ -1,4 +1,4 @@
-# Platform Threads, Thread Groups, and Virtual Threads in Java (Java 21+)
+# Platform Threads, Thread Pools, and Virtual Threads
 
 ## Objectives
 

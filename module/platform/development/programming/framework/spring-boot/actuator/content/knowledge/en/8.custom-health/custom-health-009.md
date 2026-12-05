@@ -1,4 +1,4 @@
-# Registering or Removing Contributors with HealthContributorRegistry
+# Registering or removing contributors dynamically via HealthContributorRegistry
 
 ## 1. The Registry Manages Which Checks Participate in Health
 

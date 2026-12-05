@@ -1,4 +1,4 @@
-# Troubleshooting health DOWN, UNKNOWN, and Responses Without Details
+# Investigating DOWN/UNKNOWN health and missing component details
 
 ## 1. A Health Response Has Three Layers of Information
 

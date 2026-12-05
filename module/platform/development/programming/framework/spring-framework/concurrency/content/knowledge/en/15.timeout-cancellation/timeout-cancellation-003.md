@@ -1,4 +1,4 @@
-# orTimeout() and completeOnTimeout() Do Not Automatically Stop Running Operations
+# orTimeout() and completeOnTimeout() Do Not Cancel Running Work
 
 ## 1. Why Does the Future Expire While the Task Keeps Running?
 

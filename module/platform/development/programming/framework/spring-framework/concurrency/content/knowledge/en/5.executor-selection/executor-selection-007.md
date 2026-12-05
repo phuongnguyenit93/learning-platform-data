@@ -1,4 +1,4 @@
-# DefaultManagedTaskExecutor in a Jakarta EE Environment
+# DefaultManagedTaskExecutor in Jakarta EE Environments
 
 ## 1. Why Does a Spring Application Running in Jakarta EE Need a Container-Managed Executor?
 

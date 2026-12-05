@@ -1,4 +1,4 @@
-# Mapping Health Statuses to HTTP Status Codes with HttpCodeStatusMapper
+# Mapping health statuses to HTTP codes with HttpCodeStatusMapper
 
 ## 1. Two results to read when calling health
 

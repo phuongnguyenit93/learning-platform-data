@@ -1,4 +1,4 @@
-# Distinguishing HTTP Exchange History from Access Logs, Metrics, and Distributed Tracing
+# HTTP exchanges vs. access logs, metrics, and distributed tracing
 
 ## An HTTP request can leave multiple types of evidence
 

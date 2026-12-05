@@ -1,4 +1,4 @@
-# Configuring Include and Exclude Lists for JMX
+# Configuring JMX exposure include and exclude lists
 
 An Actuator endpoint can be exposed over multiple management channels. With **JMX (Java Management Extensions)**, an endpoint is presented as an **MBean**, i.e., a management object registered in an `MBeanServer`. JMX tools or programs locate this object by its management name, rather than calling an HTTP URL.
 

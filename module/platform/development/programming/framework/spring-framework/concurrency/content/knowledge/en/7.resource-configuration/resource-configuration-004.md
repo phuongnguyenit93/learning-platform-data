@@ -1,4 +1,4 @@
-# Sizing Queue Capacity Based on Memory and Acceptable Wait Time
+# Sizing Queue Capacity by Memory and Latency Budgets
 
 ## 1. Why Is Queue Size a Resource Decision?
 

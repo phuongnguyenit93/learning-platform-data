@@ -1,4 +1,4 @@
-# Distinguishing Spring Framework Configuration from Spring Boot Auto-Configuration
+# Spring Framework Config vs. Spring Boot Auto-Configuration
 
 ## 1. Purpose and Scope
 

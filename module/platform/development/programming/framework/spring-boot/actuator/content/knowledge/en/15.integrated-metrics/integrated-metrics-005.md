@@ -1,4 +1,4 @@
-# Observing HTTP Clients Created From Spring Boot-Managed Builders
+# HTTP client metrics for Spring-managed client builders
 
 ## 1. Distinguishing Incoming Requests From Outgoing Requests
 

@@ -1,4 +1,4 @@
-# supplyAsync() Without an Executor and the Risk of Sharing the Common Pool
+# supplyAsync() Without an Executor and Common Pool Contention Risks
 
 ## Scope and Goals
 

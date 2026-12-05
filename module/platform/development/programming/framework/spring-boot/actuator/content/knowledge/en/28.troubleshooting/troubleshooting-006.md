@@ -1,4 +1,4 @@
-# Analyzing Probes Succeeding While the Application Receives No Requests
+# Debugging passing probes when live business traffic still fails
 
 ## 1. What Does a Successful Probe Prove?
 

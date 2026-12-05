@@ -1,4 +1,4 @@
-# Monitoring Disk Capacity and Free Disk Space
+# Disk space and free-space metrics
 
 An application can still receive requests normally while about to run out of space to write logs, create temporary files, or export reports. Monitoring disk space helps show how much more capacity the storage location has left, rather than waiting for a write operation to fail.
 

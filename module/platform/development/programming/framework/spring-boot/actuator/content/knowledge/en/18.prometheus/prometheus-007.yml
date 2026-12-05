@@ -1,3 +1,3 @@
-menuLevel1: Prometheus
-menuLevel2: Tính tốc độ yêu cầu và tỷ lệ lỗi từ counter theo cửa sổ thời gian
-status: ''
+menuLevel1: Prometheus Integration
+menuLevel2: Computing request rates and error ratios from counters with rate()
+status: TRANSLATE

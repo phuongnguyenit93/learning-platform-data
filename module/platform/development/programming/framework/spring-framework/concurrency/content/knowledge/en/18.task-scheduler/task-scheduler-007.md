@@ -1,4 +1,4 @@
-# Distinguishing the Schedule Trigger Thread From the Task Execution Thread
+# Scheduler Trigger Threads vs. Task Execution Threads
 
 In Spring Framework, **TaskScheduler** decides *when* a task is triggered over time; **TaskExecutor** is typically used to decide *where and by which workers* the work is processed. However, **using TaskScheduler or @Scheduled does not automatically create two separate thread groups**. With **ThreadPoolTaskScheduler**, the threads in the scheduler pool themselves execute the scheduled Runnable. If that Runnable contains long-running business logic, the scheduler thread stays busy with that work and other scheduled callbacks may be delayed.
 

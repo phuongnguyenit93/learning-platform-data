@@ -99,7 +99,6 @@ quiz:
     readmeRelated:
       anchorList:
       - overview-004
-      - thread-fundamentals-005
       - task-executor-001
       - task-executor-002
       - task-executor-005
@@ -761,6 +760,7 @@ quiz:
     question: Khi gọi `future.orTimeout(2, SECONDS)` trên `CompletableFuture`, điều gì cần nhớ về công việc nền?
     readmeRelated:
       anchorList:
+      - overview-001
       - overview-003
       - thread-fundamentals-003
       - task-executor-004
@@ -1311,9 +1311,11 @@ quiz:
     question: Singleton service có biến `int count` được nhiều task gọi `count++`; cách nào an toàn hơn?
     readmeRelated:
       anchorList:
+      - overview-001
       - overview-006
       - overview-008
       - thread-fundamentals-004
+      - thread-fundamentals-005
       - thread-fundamentals-006
       - bean-state-001
       - bean-state-002

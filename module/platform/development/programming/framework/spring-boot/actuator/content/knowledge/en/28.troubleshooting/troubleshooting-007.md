@@ -1,4 +1,4 @@
-# Diagnosing Missing Metrics Caused by Unexecuted Measurements or Missing Binders
+# Diagnosing missing metrics from lazy registration or missing binders
 
 ## 1. A Missing Metric and a Zero-Valued Metric Are Two Different Situations
 

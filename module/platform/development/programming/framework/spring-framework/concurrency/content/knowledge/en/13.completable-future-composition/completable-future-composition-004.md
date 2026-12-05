@@ -1,4 +1,4 @@
-# anyOf() Completes on One Task and Limitations of Cancelling Remaining Tasks
+# Completing on First Result with anyOf() and Cancellation Limits
 
 ## 1. Goal: "Having the First Result" Does Not Mean "Everything Else Stopped"
 

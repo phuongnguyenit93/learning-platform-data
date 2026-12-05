@@ -1,4 +1,4 @@
-# Immutable Objects and Safe Publication in the Spring Framework
+# Immutable Objects and Safe Publication
 
 A `@Service` bean may have only a single instance in the Spring container yet be invoked concurrently by multiple requests, `@Async` tasks, or `@Scheduled` jobs. The key question is not merely "is the bean a `singleton`?", but also: **what state is shared, can that state change, and are reader threads guaranteed to see properly initialized or updated data?**
 

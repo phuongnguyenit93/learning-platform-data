@@ -1,4 +1,4 @@
-# Structure of status, components, and details in health responses
+# Structure of status, components, and details in health JSON
 
 ## 1. Reading health as a tree of check results
 

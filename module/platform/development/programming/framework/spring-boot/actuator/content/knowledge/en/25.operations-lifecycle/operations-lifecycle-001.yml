@@ -1,3 +1,3 @@
-menuLevel1: Vòng đời vận hành
-menuLevel2: Quan sát thời gian khởi động qua endpoint startup
+menuLevel1: Startup and Shutdown Lifecycle
+menuLevel2: Inspecting startup timings via the startup endpoint
 status: TRANSLATE

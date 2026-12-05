@@ -1,3 +1,3 @@
-menuLevel1: Metrics tùy chỉnh
-menuLevel2: Đăng ký Gauge và quản lý vòng đời đối tượng được quan sát
+menuLevel1: Custom Metrics
+menuLevel2: Registering Gauges while avoiding weak-reference pitfalls
 status: TRANSLATE

@@ -1,4 +1,4 @@
-# Distinguishing Information-Only Endpoints from State-Changing Endpoints
+# Read-only diagnostic endpoints vs. state-mutating endpoints
 
 ## 1. From Observing to Controlling an Application
 

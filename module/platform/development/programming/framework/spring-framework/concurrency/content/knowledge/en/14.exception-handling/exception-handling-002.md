@@ -1,4 +1,4 @@
-# ExecutionException, CompletionException, and Root Cause
+# ExecutionException, CompletionException, and Unwrapping Root Causes
 
 ## 1. Why does a business error appear under a different exception name?
 

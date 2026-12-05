@@ -1,3 +1,3 @@
-menuLevel1: Nền tảng metrics
-menuLevel2: Phân biệt Counter, Gauge, Timer, DistributionSummary và LongTaskTimer
+menuLevel1: Micrometer Metrics Foundations
+menuLevel2: Counter, Gauge, Timer, DistributionSummary, and LongTaskTimer
 status: TRANSLATE

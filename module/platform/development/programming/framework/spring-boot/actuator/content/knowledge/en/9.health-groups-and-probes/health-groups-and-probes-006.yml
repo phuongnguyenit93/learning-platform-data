@@ -1,3 +1,3 @@
-menuLevel1: Nhóm health và probe
-menuLevel2: Kích hoạt probe trong và ngoài môi trường Kubernetes
+menuLevel1: Health Groups and Probes
+menuLevel2: Enabling availability probes inside and outside Kubernetes
 status: TRANSLATE

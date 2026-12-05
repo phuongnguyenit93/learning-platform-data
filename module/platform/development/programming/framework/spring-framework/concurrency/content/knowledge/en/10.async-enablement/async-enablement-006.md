@@ -1,4 +1,4 @@
-# Selecting a Default Executor With `AsyncConfigurer`
+# Configuring the Default Executor with AsyncConfigurer
 
 **Module:** Spring Framework - concurrency  
 **Knowledge Group:** Enabling `@Async`  

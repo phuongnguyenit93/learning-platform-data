@@ -1,4 +1,4 @@
-# Choosing Alerts with Clear Time Windows and Handling Instructions
+# Designing time-windowed alerts backed by clear runbooks
 
 ## 1. Alerts Must Lead to a Decision
 

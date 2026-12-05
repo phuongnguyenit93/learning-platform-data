@@ -1,3 +1,3 @@
-menuLevel1: Metrics tùy chỉnh
-menuLevel2: Kiểm soát đăng ký meter trong vòng lặp và giải phóng meter không còn cần thiết
+menuLevel1: Custom Metrics
+menuLevel2: Preventing meter leaks in loops and removing stale meters
 status: TRANSLATE

@@ -1,4 +1,4 @@
-# Using `completedFuture()` for Values Computed Inside the Execution Flow
+# Returning completedFuture() for Results Computed Inside the Worker
 
 ## Goal
 

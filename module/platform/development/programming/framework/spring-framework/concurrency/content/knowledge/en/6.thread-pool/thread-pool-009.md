@@ -1,4 +1,4 @@
-# Naming Threads with threadNamePrefix or ThreadFactory
+# Naming Threads via threadNamePrefix or ThreadFactory
 
 ## 1. Why Name Threads?
 

@@ -1,4 +1,4 @@
-# Setting Up health/liveness and health/readiness Endpoints for Infrastructure
+# Configuring health/liveness and health/readiness endpoints
 
 ## 1. From Application State to Infrastructure Decisions
 

@@ -1,4 +1,4 @@
-# queueCapacity Equal to 0 and Direct Handoff in ThreadPoolTaskExecutor
+# Zero queueCapacity and Direct Handoff
 
 In Spring Framework, **ThreadPoolTaskExecutor** is an executor backed by a thread pool to run tasks off the calling thread. When configured with **`queueCapacity = 0`**, the executor **does not create a queue capable of buffering waiting tasks**. Instead, it uses a **direct handoff** mechanism via Java's `SynchronousQueue`: a task is handed straight to a waiting worker, or the executor attempts to create another worker within `maxPoolSize`. If neither is possible, the task is **rejected** according to the rejection policy.
 

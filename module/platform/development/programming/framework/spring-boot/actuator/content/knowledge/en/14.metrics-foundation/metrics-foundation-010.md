@@ -1,4 +1,4 @@
-# Querying Metrics by Name and Tag Without Misreading Aggregated Results
+# Querying metrics by name and tag without misreading aggregates
 
 A single reading of `COUNT=15` does not say a specific group processed 15 times. That number may have merged multiple channels, multiple outcomes, or multiple targets sharing one metric name. To understand the result, you must know **which meters were selected and how their measurements were merged**.
 

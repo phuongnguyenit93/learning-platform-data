@@ -1,4 +1,4 @@
-# Using Timer.Sample to Measure Operations with Multiple Exit Branches
+# Using Timer.Sample for multi-exit or async operations
 
 ## 1. The Problem: One Start, Many Ways to End
 

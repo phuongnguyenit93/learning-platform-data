@@ -1,4 +1,4 @@
-# Distinguishing Cumulative Values, Rate of Change, and Instantaneous Values
+# Cumulative totals vs. rates vs. instantaneous values
 
 A reporting system is displaying three numbers: 50 completed jobs, a recent rate of 0 jobs/second, and 3 jobs remaining in the queue. These three numbers do not contradict one another. They answer three different questions about time.
 

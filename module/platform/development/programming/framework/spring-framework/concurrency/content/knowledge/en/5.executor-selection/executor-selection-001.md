@@ -1,4 +1,4 @@
-# SyncTaskExecutor Runs Immediately on the Calling Thread
+# SyncTaskExecutor Running Directly on the Calling Thread
 
 ## 1. Goal and Core Idea
 

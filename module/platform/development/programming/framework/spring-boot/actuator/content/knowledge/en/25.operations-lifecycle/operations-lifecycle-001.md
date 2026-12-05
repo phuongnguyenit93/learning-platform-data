@@ -1,4 +1,4 @@
-# Observing Startup Time via the startup Endpoint
+# Inspecting startup timings via the startup endpoint
 
 An application takes several seconds to start, but a single log line “Started ... in ... seconds” does not show where the time went. Spring might be instantiating beans, processing configuration, waiting on an application initialization step, or performing multiple nested tasks. The Spring Boot Actuator `startup` endpoint lets you inspect the recorded startup steps, along with their timestamps, durations, and parent-child relationships.
 

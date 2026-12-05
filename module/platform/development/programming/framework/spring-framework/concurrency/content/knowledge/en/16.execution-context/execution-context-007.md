@@ -1,4 +1,4 @@
-# Evaluating Decoration Overhead With a Very Small Number of Tasks
+# Evaluating Decorator Overhead for High-Volume Small Tasks
 
 ## 1. Goal and Framing the Problem Properly
 

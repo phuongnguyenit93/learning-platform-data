@@ -1,4 +1,4 @@
-# Customizing Endpoint Paths with base-path and path-mapping
+# Customizing paths with base-path and path-mapping
 
 ## 1. Distinguishing Endpoint Names from HTTP Addresses
 

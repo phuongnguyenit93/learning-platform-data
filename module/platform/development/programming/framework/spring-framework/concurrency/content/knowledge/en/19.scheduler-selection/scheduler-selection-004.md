@@ -1,4 +1,4 @@
-# ConcurrentTaskScheduler Adapts a JDK Scheduler
+# ConcurrentTaskScheduler Adapting JDK Schedulers
 
 ## 1. The Problem: You Already Have a JDK Scheduler and Want the Spring Interface
 

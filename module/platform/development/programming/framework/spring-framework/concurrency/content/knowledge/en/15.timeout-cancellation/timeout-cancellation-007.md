@@ -1,4 +1,4 @@
-# Setting Dedicated Timeouts for Database Access or Network Calls
+# Setting Dedicated Timeouts on Database and Network Calls
 
 > **Module:** Spring Framework – concurrency  
 > **Parent topic:** Timeouts and Cancellation  

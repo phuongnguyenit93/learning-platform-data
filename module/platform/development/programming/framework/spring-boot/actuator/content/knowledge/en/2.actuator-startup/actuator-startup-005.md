@@ -1,4 +1,4 @@
-# Reading Startup Logs to Identify Exposed Endpoints
+# Reading startup logs to identify exposed endpoints
 
 When a Spring Boot application starts, you may see the line:
 

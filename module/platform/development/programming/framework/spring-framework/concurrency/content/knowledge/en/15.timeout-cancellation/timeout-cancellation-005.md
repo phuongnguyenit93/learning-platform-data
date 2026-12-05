@@ -1,4 +1,4 @@
-# CompletableFuture.cancel() Does Not Guarantee Interrupting the Worker Thread
+# Why CompletableFuture.cancel() Does Not Interrupt Worker Threads
 
 When building asynchronous tasks in Java and Spring Framework, a common misconception is that calling `future.cancel(true)` will immediately interrupt the thread executing the work. **This is not true for `java.util.concurrent.CompletableFuture`.** Under the Java SE 17 contract, the `mayInterruptIfRunning` parameter of `CompletableFuture.cancel(boolean)` **has no effect**: this implementation does not use interruption to control processing.
 

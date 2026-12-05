@@ -1,4 +1,4 @@
-# Configuring CORS for Management Endpoints Accessed From a Browser
+# Configuring CORS for Actuator endpoints when browser access is needed
 
 ## 1. What Problem Does CORS Solve?
 

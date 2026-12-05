@@ -1,3 +1,3 @@
 menuLevel1: TaskExecutor
-menuLevel2: Nhận CompletableFuture qua submitCompletable() khi phiên bản hỗ trợ
+menuLevel2: Obtaining CompletableFuture via submitCompletable() on Supported Versions
 status: TRANSLATE

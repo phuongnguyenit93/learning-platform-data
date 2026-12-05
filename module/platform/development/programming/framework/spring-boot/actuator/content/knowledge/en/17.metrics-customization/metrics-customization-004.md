@@ -1,4 +1,4 @@
-# Limiting Tag Cardinality and Handling High-Cardinality URIs
+# Capping tag cardinality and bounding high-cardinality URIs
 
 ## 1. Why Can a URI Label Overload a Monitoring System?
 

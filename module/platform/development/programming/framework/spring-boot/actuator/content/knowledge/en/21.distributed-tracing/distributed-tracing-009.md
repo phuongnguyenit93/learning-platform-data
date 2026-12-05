@@ -1,4 +1,4 @@
-# Creating Custom Spans and Recording Errors by Operation Scope
+# Creating custom spans and recording scoped errors
 
 ## 1. Spans Should Reflect a Meaningful Operation
 

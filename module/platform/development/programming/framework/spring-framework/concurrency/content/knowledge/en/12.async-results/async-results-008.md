@@ -1,4 +1,4 @@
-# Do Not Call get() or join() Immediately When the Goal Is Overlapping Work
+# Avoiding Immediate get() or join() When Overlapping Work
 
 ## 1. The Problem: Having a Future Yet Still Running Sequentially
 

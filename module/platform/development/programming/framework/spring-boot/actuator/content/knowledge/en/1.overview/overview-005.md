@@ -1,4 +1,4 @@
-# Relationship Between Spring Boot Actuator, Micrometer, and External Monitoring Systems
+# Relationship among Actuator, Micrometer, and external monitoring backends
 
 When you want to know how much work an application has processed, you need a way to record it in Java code. When you want to pull data from a running application, you need an access path or export mechanism. When you want to view trends over many hours and trigger alerts, you need somewhere to collect, store, and query data.
 

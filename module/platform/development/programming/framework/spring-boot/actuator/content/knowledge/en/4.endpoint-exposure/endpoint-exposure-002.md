@@ -1,4 +1,4 @@
-# Choosing Default-Enabled Mode or Enabling Only Specified Endpoints
+# Default enabled behavior vs. explicit opt-in policies
 
 ## 1. The Problem to Solve
 

@@ -1,4 +1,4 @@
-# Identifying Broken Traces, Duplicate Spans, and Overlapping Observation Configurations
+# Diagnosing broken traces, duplicate spans, and conflicting instrumentation
 
 A request travels from service A to B, yet the tracing UI displays two disconnected trees. After adding an observability library, a single HTTP call appears as multiple nearly identical spans. Both situations make telemetry hard to read, yet the root causes may lie at completely different layers.
 

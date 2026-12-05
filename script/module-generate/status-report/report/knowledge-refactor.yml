@@ -165,7 +165,7 @@ refactorKnowledge:
   SERVICE_NAME: SPRING_CONCURRENCY
   batch: 2
   previousStep: '6'
-  CURRENT_STEP: '3'
+  CURRENT_STEP: '6'
   scope: PARTIAL (<10k chars OR <300 lines on vi)
   totalFiles: 166
   blankFiles: 7
@@ -182,7 +182,7 @@ refactorKnowledge:
   SERVICE_NAME: SPRING_BOOT_ACTUATOR
   batch: 2
   previousStep: '3'
-  CURRENT_STEP: '3'
+  CURRENT_STEP: '6'
   scope: PARTIAL (<10k chars OR <300 lines on vi)
   totalFiles: 293
   blankFiles: 39

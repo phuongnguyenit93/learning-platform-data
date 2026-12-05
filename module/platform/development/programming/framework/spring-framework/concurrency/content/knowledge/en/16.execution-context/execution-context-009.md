@@ -1,4 +1,4 @@
-# Distinguishing Security Context Requiring Dedicated Support From Arbitrary ThreadLocal
+# Dedicated Security Context Propagation vs. Ad-Hoc ThreadLocals
 
 In **Spring Framework - concurrency**, an application may receive two HTTP requests from two different users and then dispatch work to the same **ThreadPoolTaskExecutor**. If execution context is handled improperly, a worker may not know who the current user is, or worse, see information from a previous request on a reused thread.
 

@@ -1,4 +1,4 @@
-# Scenarios Where an Executor Rejects Tasks in Spring Framework
+# Conditions Triggering Executor Task Rejection
 
 In a Spring application, asynchronous work is commonly submitted to a `TaskExecutor` or a `ThreadPoolTaskExecutor`. Calling `execute(...)`, `submit(...)`, or an `@Async` method **does not automatically guarantee that a task is accepted, executed, or completed successfully**. When the executor is overloaded or shutting down, a new submission call can be **rejected (task rejection)**. Understanding why rejection happens helps prevent silent task loss, growing backlogs, and retries that overload the system even further.
 

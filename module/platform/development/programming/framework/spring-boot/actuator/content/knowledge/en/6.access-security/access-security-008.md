@@ -1,4 +1,4 @@
-# Controlling CSRF for Write or Delete Operations by Authentication Mechanism
+# Handling CSRF for write and delete operations by auth scheme
 
 ## 1. Why Can Reading Actuator Succeed While Writing Gets 403?
 

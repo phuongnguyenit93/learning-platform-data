@@ -1,4 +1,4 @@
-# Submission Exceptions Differ from Execution Exceptions
+# Submission-Time Exceptions vs. Execution-Time Exceptions
 
 In Spring Framework, an `@Async` call or `TaskExecutor.execute(...)` can fail at **two points with very different meanings**:
 

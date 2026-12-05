@@ -1,4 +1,4 @@
-# Protecting heapdump, logfile, env, and State-Changing Endpoints
+# Locking down heapdump, logfile, env, and mutating endpoints
 
 ## 1. Actuator Is a Management Plane
 

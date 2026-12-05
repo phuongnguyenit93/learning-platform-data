@@ -1,4 +1,4 @@
-# Configure a separate management port and test access permissions
+# Configuring a dedicated management port and testing access control
 
 ## 1. Practice goal and model
 

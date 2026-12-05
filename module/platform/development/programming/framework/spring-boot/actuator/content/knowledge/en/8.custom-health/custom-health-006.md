@@ -1,4 +1,4 @@
-# Building a ReactiveHealthIndicator Without Blocking Reactive Threads
+# Building non-blocking ReactiveHealthIndicator implementations
 
 A health endpoint often makes calls to a database, cache, or external service. In a reactive application, if a check holds onto a processing thread waiting for I/O, the very endpoint meant to observe health can degrade the application's serving capacity.
 

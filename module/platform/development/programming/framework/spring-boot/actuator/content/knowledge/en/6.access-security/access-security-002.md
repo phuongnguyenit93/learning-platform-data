@@ -1,4 +1,4 @@
-# Impact of a Custom SecurityFilterChain on Default Security Configuration
+# How custom SecurityFilterChain beans override default security
 
 ## 1. When Declaring a Custom Chain, What Responsibility Does the Application Assume?
 

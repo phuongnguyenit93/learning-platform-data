@@ -1,4 +1,4 @@
-# Choosing @WebEndpoint or @JmxEndpoint When Supporting Only One Technology
+# Choosing @WebEndpoint or @JmxEndpoint for protocol-specific needs
 
 An Actuator endpoint is a management point of an application, while HTTP and JMX are two ways operations tools call that management point. Having an endpoint exist in Java code does not mean it must be exposed on both channels.
 

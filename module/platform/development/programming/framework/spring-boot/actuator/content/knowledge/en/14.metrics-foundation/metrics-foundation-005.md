@@ -1,4 +1,4 @@
-# Reading COUNT, TOTAL_TIME, MAX, and VALUE Measurements in Context
+# Interpreting COUNT, TOTAL_TIME, MAX, and VALUE measurements
 
 ## 1. A number must go with its measurement context
 

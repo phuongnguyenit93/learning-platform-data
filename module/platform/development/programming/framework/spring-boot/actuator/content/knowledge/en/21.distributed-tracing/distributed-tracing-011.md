@@ -1,4 +1,4 @@
-# Preserving Traces Across Thread Switches and Reactive Processing Chains
+# Preserving trace context across executors and Reactive pipelines
 
 ## 1. Traces Belong to Executions, Not Thread Names
 

@@ -1,4 +1,4 @@
-# thenCombine() Combines Two Independent Results
+# Combining Two Independent Results with thenCombine()
 
 > **Module:** Spring Framework – concurrency  
 > **Knowledge Group:** `CompletableFuture` Composition  

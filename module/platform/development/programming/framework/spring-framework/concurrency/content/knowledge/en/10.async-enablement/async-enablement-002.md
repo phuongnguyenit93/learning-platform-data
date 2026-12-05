@@ -1,4 +1,4 @@
-# Beans Must Be Container-Managed for Annotations to Be Processed
+# Container-Managed Bean Requirement for Annotation Processing
 
 ## 1. Main Takeaway in One Sentence
 

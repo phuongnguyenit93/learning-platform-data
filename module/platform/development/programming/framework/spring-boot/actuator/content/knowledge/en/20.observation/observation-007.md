@@ -1,4 +1,4 @@
-# Filtering or Enriching Data with ObservationPredicate and ObservationFilter
+# Filtering and enriching observations via Predicate and Filter
 
 ## 1. Two Different Questions: Whether to Observe and What Else to Record?
 

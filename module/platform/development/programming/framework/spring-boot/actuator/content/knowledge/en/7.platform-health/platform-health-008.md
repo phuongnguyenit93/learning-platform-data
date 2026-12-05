@@ -1,4 +1,4 @@
-# Identifying Auto-Configured Health Indicators for Database, Redis, Disk Space, and Related Services
+# Built-in auto-configured indicators for DB, Redis, disk, and brokers
 
 ## 1. Where does a health result come from?
 

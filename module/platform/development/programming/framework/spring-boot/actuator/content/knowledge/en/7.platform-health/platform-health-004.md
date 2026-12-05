@@ -1,4 +1,4 @@
-# Meanings of UP, DOWN, OUT_OF_SERVICE, and UNKNOWN
+# Semantics of UP, DOWN, OUT_OF_SERVICE, and UNKNOWN
 
 ## 1. Four statuses answer different questions
 

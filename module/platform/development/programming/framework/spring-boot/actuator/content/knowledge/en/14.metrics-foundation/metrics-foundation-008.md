@@ -1,4 +1,4 @@
-# Understanding Tag Cardinality and Its Impact on Memory
+# Tag cardinality explosion and its memory impact
 
 ## 1. Why can a single metric create a huge number of objects?
 

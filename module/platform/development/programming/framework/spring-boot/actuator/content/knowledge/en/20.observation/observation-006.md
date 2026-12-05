@@ -1,4 +1,4 @@
-# Customizing Names and Tags with ObservationConvention
+# Customizing names and tags with ObservationConvention
 
 ## 1. Why Is a Dedicated Naming and Tagging Convention Needed?
 

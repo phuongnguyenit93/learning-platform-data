@@ -1,4 +1,4 @@
-# Creating Health Groups and Selecting Members with `include` or `exclude`
+# Defining health groups with include and exclude membership
 
 > Scope: Spring Boot Actuator 3.3.x. The standalone example below uses Java 21, Spring Boot 3.3.0, and Gradle 8.5. Dependency checks are simulated to focus on member selection without needing to install a database or cache.
 

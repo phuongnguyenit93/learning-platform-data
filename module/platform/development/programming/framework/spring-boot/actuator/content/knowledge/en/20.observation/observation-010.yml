@@ -1,3 +1,3 @@
-menuLevel1: Observation
-menuLevel2: Truyền ngữ cảnh qua luồng, tác vụ bất đồng bộ và Reactor
+menuLevel1: Micrometer Observation API
+menuLevel2: Propagating observation context across threads, async, and Reactor
 status: TRANSLATE

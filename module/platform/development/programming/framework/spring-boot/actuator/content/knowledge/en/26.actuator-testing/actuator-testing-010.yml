@@ -1,3 +1,3 @@
-menuLevel1: Kiểm thử Actuator
-menuLevel2: Kiểm thử Observation và tracing bằng công cụ hỗ trợ tương thích
-status: ''
+menuLevel1: Testing Actuator
+menuLevel2: Testing Observations and spans with Micrometer test utilities
+status: TRANSLATE

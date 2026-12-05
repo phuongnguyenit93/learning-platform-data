@@ -1,4 +1,4 @@
-# Changing or Restoring Log Levels for Loggers and Logger Groups at Runtime
+# Updating and resetting logger or logger-group levels at runtime
 
 ## 1. Why Change Log Levels at Runtime?
 

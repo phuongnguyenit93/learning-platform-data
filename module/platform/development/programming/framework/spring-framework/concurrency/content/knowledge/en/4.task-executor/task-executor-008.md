@@ -1,4 +1,4 @@
-# Role of the Executor Across Other Spring Components
+# Role of TaskExecutor Across Other Spring Components
 
 ## 1. One TaskExecutor, Many Integration Points
 

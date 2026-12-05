@@ -1,4 +1,4 @@
-# Reading the conditions Endpoint to Explain Matching and Non-Matching Auto-Configuration
+# Reading the conditions endpoint to explain auto-configuration
 
 ## 1. From "why is this bean present or missing?" to the condition evaluation report
 

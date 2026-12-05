@@ -1,4 +1,4 @@
-# Normal Tasks Run on the `ThreadPoolTaskScheduler` Thread
+# Standard Tasks Running Directly on ThreadPoolTaskScheduler Threads
 
 ## Objectives
 

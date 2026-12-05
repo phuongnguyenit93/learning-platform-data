@@ -1,4 +1,4 @@
-# RejectedExecutionHandler and TaskRejectedException: Handling When an Executor Refuses More Tasks
+# RejectedExecutionHandler and TaskRejectedException
 
 In concurrent Spring applications, **submitting a task to an executor does not guarantee the task will always be accepted**. When a thread pool runs out of capacity to accept work, or has stopped accepting new tasks, the submission call can be **rejected**. At the Java layer, **RejectedExecutionHandler** decides what action to take when **ThreadPoolExecutor** refuses a task. At the Spring layer, **TaskRejectedException** is the exception representing that a **TaskExecutor** did not accept a task under the Spring contract.
 

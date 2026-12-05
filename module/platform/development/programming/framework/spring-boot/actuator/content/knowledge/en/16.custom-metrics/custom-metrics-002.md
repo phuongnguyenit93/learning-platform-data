@@ -1,4 +1,4 @@
-# Registering a Counter to Count Monotonically Increasing Events
+# Registering Counters for monotonically increasing events
 
 ## 1. What Question Does a Counter Answer?
 

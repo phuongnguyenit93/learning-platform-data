@@ -1,4 +1,4 @@
-# Identifying Kafka, RabbitMQ, and Integration Library Metrics by Dependency
+# Kafka, RabbitMQ, and integration metrics enabled by dependencies
 
 ## 1. Why Do Two Applications Both Having Actuator Show Different Metrics?
 

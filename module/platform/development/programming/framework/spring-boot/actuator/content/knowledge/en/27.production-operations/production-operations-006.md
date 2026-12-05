@@ -1,4 +1,4 @@
-# Controlling Tag, Histogram, Trace Sampling, and Probe Frequency Costs
+# Controlling tag cardinality, histogram buckets, sampling, and probe rates
 
 ## 1. Where Do Observability Costs Come From?
 

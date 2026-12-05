@@ -1,4 +1,4 @@
-# Reading Login, Failed Login, and Access Denied Events
+# Tracking authentication success, failure, and access-denied events
 
 ## 1. Three distinct questions in security auditing
 

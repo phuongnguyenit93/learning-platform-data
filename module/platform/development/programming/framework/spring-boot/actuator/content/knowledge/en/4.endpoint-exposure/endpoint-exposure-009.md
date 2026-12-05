@@ -1,4 +1,4 @@
-# Configuring cache.time-to-live for Eligible Read Operations
+# Configuring cache.time-to-live for read operations
 
 ## 1. What Problem Does Caching Read Results Solve?
 

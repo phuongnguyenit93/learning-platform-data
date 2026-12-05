@@ -1,4 +1,4 @@
-# Organizing Durable Audit Storage and Distinguishing It from Ephemeral Memory
+# Building durable audit storage vs. in-memory ring buffers
 
 ## 1. Starting from the question: after the application stops, where is the evidence?
 

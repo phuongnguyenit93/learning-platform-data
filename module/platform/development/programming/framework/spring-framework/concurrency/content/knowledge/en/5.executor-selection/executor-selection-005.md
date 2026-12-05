@@ -1,4 +1,4 @@
-# ConcurrentTaskExecutor: Adapting an Existing Executor in Spring Framework
+# ConcurrentTaskExecutor Adapting an Existing Executor
 
 ## Goal and Use Case
 

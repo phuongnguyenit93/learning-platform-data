@@ -1,3 +1,3 @@
-menuLevel1: Nhóm luồng
-menuLevel2: 'Thứ tự nhận tác vụ: tạo luồng cơ bản, xếp hàng, mở rộng rồi từ chối'
+menuLevel1: Thread Pool Mechanics
+menuLevel2: 'Task Intake Order: Core Threads, Queueing, Scaling, and Rejection'
 status: TRANSLATE

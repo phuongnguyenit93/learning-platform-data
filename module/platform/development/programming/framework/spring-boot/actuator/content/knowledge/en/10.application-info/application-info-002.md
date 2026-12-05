@@ -1,4 +1,4 @@
-# Managing Contributors via management.info and Default Configuration
+# Enabling contributors via management.info.* properties
 
 ## 1. What Is a Contributor and Why Does It Need Management?
 

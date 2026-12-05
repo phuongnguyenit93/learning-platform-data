@@ -1,4 +1,4 @@
-# Looking Up a Specific Property and Understanding Masked Values
+# Querying specific properties and understanding masked values
 
 ## 1. Starting from a configuration question
 

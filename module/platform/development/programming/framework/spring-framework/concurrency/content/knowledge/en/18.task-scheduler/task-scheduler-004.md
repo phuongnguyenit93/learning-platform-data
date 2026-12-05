@@ -1,4 +1,4 @@
-# scheduleWithFixedDelay() and the Pause After Completion
+# Fixed-Delay Spacing After Completion with scheduleWithFixedDelay()
 
 ## 1. Goal and Real-World Scenario
 

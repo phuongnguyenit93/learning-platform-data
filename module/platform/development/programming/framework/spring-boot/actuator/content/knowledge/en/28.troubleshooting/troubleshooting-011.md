@@ -1,4 +1,4 @@
-# Restoring Trace Links When Missing a Builder, Propagation, or Async Context
+# Restoring broken trace links from missing builders or async context loss
 
 A request flowing from an orders service to an inventory service can still return HTTP 200 while the two services appear in two separate traces. The business flow ran properly, yet the metadata describing the relationship between operations was lost at a boundary.
 

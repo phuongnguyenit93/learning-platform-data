@@ -1,4 +1,4 @@
-# Restricting Health and Prometheus Access by Infrastructure Needs
+# Scoping health and Prometheus access to infrastructure needs
 
 ## 1. Starting from Consumers of Operational Signals
 

@@ -1,4 +1,4 @@
-# Collect metrics with Prometheus and build a Grafana dashboard
+# Scraping metrics with Prometheus and building a Grafana dashboard
 
 This lab creates a Spring Boot application that exports metrics via Actuator, configures Prometheus to scrape it periodically, and provisions a ready-to-run Grafana dashboard from configuration files. Learners will generate successful and failed traffic to read three HTTP signals: throughput, error rate, and latency; then correlate them with JVM metrics and business counters.
 

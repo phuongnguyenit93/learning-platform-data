@@ -1,4 +1,4 @@
-# Tracking Long-Running Work with LongTaskTimer
+# Tracking in-flight long tasks with LongTaskTimer
 
 ## 1. Start from the Question: Is a Still-Running Job Stalling?
 

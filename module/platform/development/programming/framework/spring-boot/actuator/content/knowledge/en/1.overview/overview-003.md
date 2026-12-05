@@ -1,4 +1,4 @@
-# The Role of Logs, Metrics, and Distributed Traces
+# Roles of logs, metrics, and distributed traces
 
 ## 1. Starting from a Slow Request
 

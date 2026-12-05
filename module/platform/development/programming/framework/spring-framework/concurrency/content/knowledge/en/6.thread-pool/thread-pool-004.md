@@ -1,4 +1,4 @@
-# Task Acceptance Order in a Thread Pool: Core Thread Creation, Queuing, Expansion, Then Rejection
+# Task Intake Order: Core Threads, Queueing, Scaling, and Rejection
 
 When submitting a task to a thread pool, whether there is "still room" does not depend solely on the thread count. Under Java's `ThreadPoolExecutor` mechanism—also the foundation of `ThreadPoolTaskExecutor` in Spring Framework—the acceptance decision generally follows this sequence:
 

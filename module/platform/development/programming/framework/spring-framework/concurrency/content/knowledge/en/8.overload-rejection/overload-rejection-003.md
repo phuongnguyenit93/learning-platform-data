@@ -1,4 +1,4 @@
-# AbortPolicy Throws Errors at the Task Submission Site
+# AbortPolicy Failing at the Submission Point
 
 ## Objectives and Scope
 

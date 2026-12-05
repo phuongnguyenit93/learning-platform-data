@@ -1,4 +1,4 @@
-# Submitting a Resultless Runnable with execute()
+# Submitting Fire-and-Forget Runnable Tasks with execute()
 
 ## 1. The Problem: Handing Off Work to an Executor
 

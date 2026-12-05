@@ -1,4 +1,4 @@
-# Taking Thread Dumps and Identifying Blocked, Waiting, or Contended Threads
+# Capturing threaddump to spot blocked, waiting, and contended threads
 
 ## 1. What Questions Does a Thread Dump Answer?
 

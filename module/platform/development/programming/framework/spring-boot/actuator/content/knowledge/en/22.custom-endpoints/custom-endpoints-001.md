@@ -1,4 +1,4 @@
-# When to Create an Actuator Endpoint Instead of a Business Controller
+# When to build an Actuator endpoint vs. a regular controller
 
 ## 1. Two Types of Endpoints Answer Two Different Questions
 

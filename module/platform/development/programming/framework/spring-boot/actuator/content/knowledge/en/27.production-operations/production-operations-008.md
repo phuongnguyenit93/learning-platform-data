@@ -1,4 +1,4 @@
-# Ensuring Monitoring System Failures Do Not Disrupt Business Functionality
+# Ensuring observability failures never degrade business requests
 
 ## 1. Defining the Right Boundary Between Business Logic and Diagnostic Data
 

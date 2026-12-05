@@ -1,4 +1,4 @@
-# Identifying Indicators from Bean Names and Organizing Component Paths
+# Deriving indicator names from bean names and component paths
 
 ## 1. From a Java Bean to a Health Path
 

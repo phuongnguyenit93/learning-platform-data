@@ -1,4 +1,4 @@
-# Configuring Common Tags with management.metrics.tags and MeterRegistryCustomizer
+# Setting common tags via management.metrics.tags and MeterRegistryCustomizer
 
 ## 1. What Problem Do Common Tags Solve?
 

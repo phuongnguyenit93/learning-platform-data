@@ -1,4 +1,4 @@
-# Never Let Futures Wait Forever Because an Eviction Policy Fails to Complete Tasks
+# Preventing Hanging Futures Under Silent Discard Policies
 
 ## 1. The Problem: Executor Drops Work While the Future Keeps Waiting
 

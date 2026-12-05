@@ -1,3 +1,3 @@
-menuLevel1: Truy vết phân tán
-menuLevel2: Lựa chọn bridge OpenTelemetry hoặc Brave và exporter tương thích
+menuLevel1: Distributed Tracing
+menuLevel2: Choosing OpenTelemetry vs. Brave bridges and compatible exporters
 status: TRANSLATE

@@ -1,4 +1,4 @@
-# Organizing Management Configuration in application.properties or YAML
+# Organizing management.* properties in properties or YAML
 
 ## 1. What problem does management configuration solve?
 

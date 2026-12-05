@@ -1,4 +1,4 @@
-# Exploring Beans, Bean Types, and Dependencies with the beans Endpoint
+# Inspecting beans, types, scopes, and dependencies via beans
 
 ## 1. From source code to components actually managed by Spring
 

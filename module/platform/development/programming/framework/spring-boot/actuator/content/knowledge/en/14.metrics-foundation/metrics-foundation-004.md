@@ -1,4 +1,4 @@
-# Distinguishing Counter, Gauge, Timer, DistributionSummary, and LongTaskTimer
+# Counter, Gauge, Timer, DistributionSummary, and LongTaskTimer
 
 ## 1. Choosing a measurement from the question to answer
 

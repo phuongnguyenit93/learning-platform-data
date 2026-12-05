@@ -1,4 +1,4 @@
-# `CompletableFuture` Enables Composing Processing Steps
+# Using CompletableFuture to Compose Asynchronous Steps
 
 **Module:** Spring Framework - concurrency  
 **Group:** Asynchronous results  

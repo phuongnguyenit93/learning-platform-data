@@ -1,4 +1,4 @@
-# Enabling or Disabling Individual Endpoints with `management.endpoint.<id>.enabled`
+# Enabling or disabling endpoints with management.endpoint.<id>.enabled
 
 In the **Endpoint Exposure** group, the first question to answer is: does the application allow that endpoint to be active or not? The `management.endpoint.<id>.enabled` property controls this decision for each Actuator endpoint.
 

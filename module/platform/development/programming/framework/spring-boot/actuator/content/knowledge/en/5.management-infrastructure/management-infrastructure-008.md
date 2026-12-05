@@ -1,4 +1,4 @@
-# Handling URLs, Ports, and Proxy Headers in Container Environments
+# Handling management URLs, ports, and proxies in containers
 
 ## 1. A Single Request Can Traverse Multiple Different Addresses
 

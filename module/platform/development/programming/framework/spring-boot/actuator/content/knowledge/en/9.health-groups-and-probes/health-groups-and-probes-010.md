@@ -1,4 +1,4 @@
-# Coordinating Probe Period, Timeout, and Failure Thresholds with Startup Time
+# Tuning probe intervals, timeouts, and failure thresholds to startup time
 
 ## 1. The Problem: Is the Application Starting Slowly or Broken?
 

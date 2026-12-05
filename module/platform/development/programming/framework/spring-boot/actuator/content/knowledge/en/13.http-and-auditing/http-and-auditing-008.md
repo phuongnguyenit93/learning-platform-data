@@ -1,4 +1,4 @@
-# Publishing Domain-Specific Audit Events via ApplicationEventPublisher
+# Publishing custom audit events via ApplicationEventPublisher
 
 When someone exports a report, operators may need to answer: who performed it, which action completed, on which report, and under which request? Free-form log lines are often hard to query consistently. An audit event represents that information as a structured record.
 
